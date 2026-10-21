@@ -1,0 +1,230 @@
+//! `gled remove artifacts|packages` against a mock GitLab (plan 0010).
+
+mod common;
+
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+struct T {
+    tmp: tempfile::TempDir,
+    server: MockServer,
+}
+
+fn job(
+    id: i64,
+    name: &str,
+    git_ref: &str,
+    pipeline: i64,
+    status: &str,
+    finished: &str,
+    size: u64,
+) -> Value {
+    json!({
+        "id": id, "name": name, "ref": git_ref, "status": "success",
+        "created_at": finished, "finished_at": finished,
+        "pipeline": {"id": pipeline, "ref": git_ref, "status": status},
+        "artifacts": [{"file_type": "archive", "filename": "artifacts.zip", "size": size}, {"file_type": "trace", "size": 10}],
+        "artifacts_file": {"filename": "artifacts.zip", "size": size},
+    })
+}
+
+impl T {
+    async fn new() -> Self {
+        let server = MockServer::start().await;
+        common::mount_fixtures(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/1/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                job(
+                    103,
+                    "build",
+                    "main",
+                    30,
+                    "success",
+                    "2026-01-03T00:00:00Z",
+                    3000
+                ), // latest success on main: kept
+                job(
+                    102,
+                    "build",
+                    "main",
+                    20,
+                    "success",
+                    "2026-01-02T00:00:00Z",
+                    2000
+                ),
+                job(
+                    101,
+                    "build",
+                    "feature/x",
+                    10,
+                    "failed",
+                    "2026-01-01T00:00:00Z",
+                    1000
+                ),
+            ])))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .with_priority(9)
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        let t = Self { tmp, server };
+        assert!(t.gled().arg("pull").output().unwrap().status.success());
+        t
+    }
+    fn gled(&self) -> assert_cmd::Command {
+        let mut c = common::gled(&self.tmp.path().join("cfg"));
+        c.arg("-C")
+            .arg(self.tmp.path().join("web"))
+            .arg("--no-input");
+        c
+    }
+    fn json(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let out = self.gled().arg("--json").args(args).output().unwrap();
+        (
+            out.status.code(),
+            serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
+        )
+    }
+    async fn deletes(&self) -> Vec<String> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.method.as_str() == "DELETE")
+            .map(|r| r.url.path().to_string())
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn artifacts_preview_confirm_delete() {
+    let t = T::new().await;
+    let (code, v) = t.json(&["remove", "artifacts", "--older-than", "7d", "--dry-run"]);
+    assert_eq!(code, Some(0));
+    let ids: Vec<i64> = v[0]["artifacts"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["job_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [102, 101]);
+    assert_eq!(v[0]["artifacts"]["kept_latest"], 1);
+    assert_eq!(
+        v[0]["artifacts"]["candidates"][0]["size"], 2000,
+        "trace excluded"
+    );
+
+    // Human preview.
+    t.gled()
+        .args(["remove", "artifacts", "--older-than", "7d", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("2 job artifact(s), 2.9 KiB"))
+        .stdout(predicates::str::contains("kept: 1 job(s)"));
+
+    // No TTY, no --yes: refused.
+    let (code, _) = t.json(&["remove", "artifacts", "--older-than", "7d"]);
+    assert_eq!(code, Some(3));
+    assert!(t.deletes().await.is_empty());
+
+    // A locked artifact (403) is skipped, not a failure.
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/projects/1/jobs/101/artifacts"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({"message": "403 Forbidden"})))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    let (code, v) = t.json(&["remove", "artifacts", "--older-than", "7d", "--yes"]);
+    assert_eq!(code, Some(0), "{v:#}");
+    let mut d = t.deletes().await;
+    d.sort();
+    assert_eq!(
+        d,
+        [
+            "/api/v4/projects/1/jobs/101/artifacts",
+            "/api/v4/projects/1/jobs/102/artifacts"
+        ]
+    );
+    assert_eq!(v[0]["result"]["deleted"], 1);
+    assert_eq!(v[0]["result"]["freed"], 2000);
+    assert_eq!(v[0]["result"]["skipped"].as_array().unwrap().len(), 1);
+
+    // Include the latest pipeline per ref; filter by ref.
+    let (_, v) = t.json(&[
+        "remove",
+        "artifacts",
+        "--older-than",
+        "7d",
+        "--dry-run",
+        "--no-keep-latest-per-ref",
+        "--ref",
+        "main",
+    ]);
+    let ids: Vec<i64> = v[0]["artifacts"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["job_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [103, 102]);
+
+    t.gled()
+        .args(["remove", "artifacts", "--older-than", "0s"])
+        .assert()
+        .code(2);
+    t.gled()
+        .args(["remove", "artifacts", "--older-than", "soon"])
+        .assert()
+        .code(2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packages_keep_latest_and_delete() {
+    let t = T::new().await;
+    let (_, v) = t.json(&["remove", "packages", "--older-than", "1s", "--dry-run"]);
+    let c = &v[0]["packages"]["candidates"];
+    assert_eq!(c.as_array().unwrap().len(), 1, "{v:#}");
+    assert_eq!(c[0]["version"], "1.0.0");
+    assert_eq!(c[0]["size"], 20, "size from package files");
+
+    let (code, v) = t.json(&["remove", "packages", "--older-than", "1s", "--yes"]);
+    assert_eq!(code, Some(0), "{v:#}");
+    assert_eq!(t.deletes().await, ["/api/v4/projects/1/packages/1"]);
+    let store = gled::store::Store::open(&t.tmp.path().join("web/.gled/gled.db")).unwrap();
+    assert_eq!(store.count("packages").unwrap(), 1);
+    let logged: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM oplog WHERE command = 'remove'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(logged, 1);
+
+    let (_, v) = t.json(&[
+        "remove",
+        "packages",
+        "--older-than",
+        "1s",
+        "--dry-run",
+        "--keep-latest",
+        "0",
+        "--name",
+        "nope*",
+    ]);
+    assert!(
+        v[0]["packages"]["candidates"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

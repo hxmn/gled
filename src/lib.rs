@@ -17,6 +17,7 @@ pub mod merge;
 pub mod meta;
 pub mod output;
 pub mod push;
+pub mod remove;
 pub mod secret;
 pub mod session;
 pub mod status;

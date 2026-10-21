@@ -470,7 +470,7 @@ The version shown for each milestone is the target. Before 1.0, minor bumps mark
 - [x] M5: Documents, render and parse (0.6.0)
 - [x] M6: Status, diff, restore, merge on pull (0.7.0)
 - [x] M7: Push (0.8.0)
-- [ ] M8: Remove (0.9.0)
+- [x] M8: Remove (0.9.0)
 - [ ] M9: Analysis (0.10.0)
 - [ ] M10: glab-like commands (0.11.0)
 - [ ] M11: Hardening and v1 readiness (0.12.0)

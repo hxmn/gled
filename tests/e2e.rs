@@ -472,3 +472,175 @@ fn push_round_trip() {
     let (code, out) = run(&web, &["status", "--exit-code", "--offline"]);
     assert_eq!(code, Some(0), "{out}");
 }
+
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn remove_artifacts_and_packages() {
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
+        .as_i64()
+        .unwrap();
+    // A fresh pipeline with artifacts.
+    let p = api(
+        &url,
+        &token,
+        "POST",
+        &format!("projects/{pid}/pipeline?ref=main"),
+        None,
+    );
+    let pipeline = p["id"].as_i64().expect("pipeline created");
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.sh");
+    assert!(
+        std::process::Command::new(&script)
+            .arg("wait-pipelines")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let jobs = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/pipelines/{pipeline}/jobs"),
+        None,
+    );
+    let build = jobs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == "build")
+        .unwrap()
+        .clone();
+    assert!(
+        build["artifacts_file"].is_object(),
+        "the build job must have artifacts: {build}"
+    );
+
+    // Two versions of a uniquely named generic package.
+    let name = format!("e2e-pkg-{}", std::process::id());
+    for v in ["1.0.0", "2.0.0"] {
+        let st = std::process::Command::new("curl")
+            .args([
+                "-sS",
+                "-X",
+                "PUT",
+                "-H",
+                &format!("Authorization: Bearer {token}"),
+                "--data-binary",
+                v,
+            ])
+            .arg(format!(
+                "{url}/api/v4/projects/{pid}/packages/generic/{name}/{v}/file.txt"
+            ))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(2));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let run = |args: &[&str]| -> (Option<i32>, String) {
+        let out = common::gled(&cfg)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("--no-input")
+            .args(args)
+            .write_stdin(format!("{token}\n"))
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let (code, out) = run(&[
+        "init",
+        "--no-pull",
+        "web",
+        "--url",
+        &url,
+        "--token-stdin",
+        "--project",
+        "gled-e2e/web",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let web = tmp.path().join("web");
+    let web_s = web.to_str().unwrap();
+
+    let (code, out) = run(&["-C", web_s, "remove", "artifacts", "--older-than", "1s"]);
+    assert_eq!(code, Some(3), "no TTY and no --yes must refuse: {out}");
+    let (code, out) = run(&[
+        "-C",
+        web_s,
+        "remove",
+        "artifacts",
+        "--older-than",
+        "1s",
+        "--no-keep-latest-per-ref",
+        "--yes",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("deleted"), "{out}");
+    let after = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/jobs/{}", build["id"]),
+        None,
+    );
+    assert!(
+        after["artifacts_file"].is_null(),
+        "artifacts must be gone: {after}"
+    );
+
+    let (code, out) = run(&[
+        "-C",
+        web_s,
+        "remove",
+        "packages",
+        "--older-than",
+        "1s",
+        "--name",
+        &name,
+        "--keep-latest",
+        "1",
+        "--yes",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let left = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/packages?package_name={name}"),
+        None,
+    );
+    let versions: Vec<&str> = left
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["version"].as_str().unwrap())
+        .collect();
+    assert_eq!(versions, ["2.0.0"], "{left}");
+    let (code, out) = run(&[
+        "-C",
+        web_s,
+        "remove",
+        "packages",
+        "--older-than",
+        "1s",
+        "--name",
+        &name,
+        "--keep-latest",
+        "0",
+        "--yes",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+}

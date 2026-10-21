@@ -76,6 +76,14 @@ gled push                           # show the plan, ask, apply
 gled push --yes --allow-merge       # non-interactive; merges/deletions need explicit flags
 ```
 
+Clean up storage on GitLab:
+
+```sh
+gled remove artifacts --older-than 7d --dry-run    # preview
+gled remove artifacts --older-than 7d              # asks before deleting; job logs are kept
+gled remove packages --older-than 7d8h --keep-latest 2
+```
+
 The core loop: `gled init` → `gled pull` → edit files → `gled status` / `gled diff` →
 `gled push` → `gled pull`.
 

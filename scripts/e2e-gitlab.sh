@@ -6,6 +6,8 @@
 #   scripts/e2e-gitlab.sh seed     create the test group/projects/data (idempotent)
 #   scripts/e2e-gitlab.sh capture  save scrubbed real responses as tests/fixtures/gitlab/web/*
 #   scripts/e2e-gitlab.sh status   show container state and whether the API answers
+#   scripts/e2e-gitlab.sh runner   start a CI runner (shell executor) so pipelines produce artifacts
+#   scripts/e2e-gitlab.sh wait-pipelines   wait until gled-e2e/web has no pending/running pipelines
 #   scripts/e2e-gitlab.sh stop     stop the container (frees ~3 GB RAM; data kept)
 #   scripts/e2e-gitlab.sh down     remove the container and its volumes
 #
@@ -17,6 +19,8 @@ set -euo pipefail
 IMAGE=${GLED_E2E_IMAGE:-gitlab/gitlab-ce:18.11.13-ce.0}
 PORT=${GLED_E2E_PORT:-8929}
 NAME=gled-e2e-gitlab
+RUNNER=gled-e2e-runner
+RUNNER_IMAGE=${GLED_E2E_RUNNER_IMAGE:-gitlab/gitlab-runner:alpine-v18.11.4}
 URL="http://localhost:${PORT}"
 TOKEN="glpat-gled-e2e-$(printf '%020d' 1)"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -249,11 +253,42 @@ status() {
   echo "API: HTTP $(api_code) at $URL/api/v4/version"
 }
 
+# A shell-executor runner sharing GitLab's network namespace (so localhost:PORT resolves).
+runner() {
+  if docker ps -a --format '{{.Names}}' | grep -qx "$RUNNER"; then
+    docker start "$RUNNER" >/dev/null
+    echo "runner $RUNNER started"
+    return 0
+  fi
+  local tok
+  tok=$(api POST user/runners '{"runner_type":"instance_type","run_untagged":true,"description":"gled-e2e"}' | jq -r '.token // empty')
+  [ -n "$tok" ] || { echo "could not create a runner token" >&2; return 1; }
+  docker run -d --name "$RUNNER" --network "container:$NAME" "$RUNNER_IMAGE" >/dev/null
+  docker exec "$RUNNER" gitlab-runner register --non-interactive \
+    --url "$URL" --token "$tok" --executor shell --name gled-e2e >/dev/null
+  echo "runner $RUNNER registered"
+}
+
+# Wait until no pipeline of gled-e2e/web is pending or running (needs the runner).
+wait_pipelines() {
+  local p n
+  p=$(api GET "projects/$(enc gled-e2e/web)" | jq -r .id)
+  for _ in $(seq 1 90); do
+    n=$(api GET "projects/$p/pipelines?per_page=100" | jq '[.[] | select(.status == "pending" or .status == "running" or .status == "created")] | length')
+    [ "$n" = "0" ] && { echo "pipelines finished"; return 0; }
+    sleep 2
+  done
+  echo "pipelines still running" >&2
+  return 1
+}
+
 stop() {
+  docker stop "$RUNNER" >/dev/null 2>&1 || true
   docker stop "$NAME" >/dev/null && echo "stopped $NAME (data kept; \`up\` restarts it)"
 }
 
 down() {
+  docker rm -f "$RUNNER" >/dev/null 2>&1 || true
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker volume rm gled-e2e-config gled-e2e-logs gled-e2e-data >/dev/null 2>&1 || true
   rm -f "$ENV_FILE"
@@ -265,8 +300,10 @@ case "${1:-}" in
   token) token ;;
   seed) seed ;;
   capture) capture ;;
+  runner) runner ;;
+  wait-pipelines) wait_pipelines ;;
   status) status ;;
   stop) stop ;;
   down) down ;;
-  *) echo "usage: $0 up|token|seed|capture|status|stop|down" >&2; exit 2 ;;
+  *) echo "usage: $0 up|token|seed|capture|runner|wait-pipelines|status|stop|down" >&2; exit 2 ;;
 esac

@@ -34,6 +34,8 @@ offers offline analysis.
 | `gled mr new TITLE --source BRANCH` / `gled issue new TITLE` | Scaffold a file in `mrs/new/` or `issues/new/` to create on push |
 | `gled --json push --dry-run` | Show what push would change (always do this first) |
 | `gled --no-input push --yes [--allow-merge] [--allow-delete]` | Apply the plan. Exit 3 = confirmation flag missing, 4 = some operations failed or items changed remotely (pull, then push again), 5 = blocked files |
+| `gled --json remove artifacts --older-than 7d --dry-run` | Preview stale artifact cleanup (also `remove packages --older-than 30d --keep-latest 1`) |
+| `gled --no-input remove artifacts --older-than 7d --yes` | Delete them (never without the human's request) |
 | `gled --json status [--offline] [--exit-code]` | Local changes (`M`/`A`/`D`/`C` conflict/`!` invalid) and remote changes not yet pulled; exit 1 = changes, 5 = conflicts/invalid with `--exit-code` |
 | `gled --json diff [PATH...]` | Field-level changes of edited files |
 | `gled restore PATH...` | Discard local edits of files (backup kept in `.gled/backups/`) |

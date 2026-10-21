@@ -9,6 +9,7 @@ mod issue;
 mod mr;
 mod pull;
 mod push;
+mod remove;
 mod restore;
 mod scaffold;
 mod status;
@@ -98,6 +99,9 @@ pub enum Command {
     Pull(pull::PullArgs),
     /// Send local edits to GitLab (shows a plan and asks first)
     Push(push::PushArgs),
+    /// Clean up stale CI/CD artifacts or packages on GitLab
+    #[command(subcommand)]
+    Remove(remove::RemoveCmd),
     /// Show local edits, conflicts and remote changes not yet pulled
     Status(status::StatusArgs),
     /// Show field-level changes of local files
@@ -214,6 +218,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
         Some(Command::Init(args)) => init::run(&ctx, args),
         Some(Command::Pull(args)) => pull::run(&ctx, args),
         Some(Command::Push(args)) => push::run(&ctx, args),
+        Some(Command::Remove(cmd)) => remove::run(&ctx, cmd),
         Some(Command::Status(args)) => status::run(&ctx, args),
         Some(Command::Diff(args)) => diff::run(&ctx, args),
         Some(Command::Restore(args)) => restore::run(&ctx, args),

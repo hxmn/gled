@@ -6,6 +6,24 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-10-22
+
+### Added
+
+- `gled remove artifacts --older-than DURATION [--ref GLOB] [--job GLOB]
+  [--no-keep-latest-per-ref] [--dry-run] [--yes]` deletes CI/CD job artifacts older than the
+  given age (`7d`, `7d8h`, `2w`, …).
+  - Job logs are kept.
+  - Artifacts of the latest successful pipeline of each ref are kept by default.
+- `gled remove packages --older-than DURATION [--type TYPE] [--name GLOB] [--keep-latest N]
+  [--dry-run] [--yes]` deletes old package versions. The newest N versions of every package are
+  kept (default 1).
+- Both commands work in group and instance roots, across every child project. They show a preview
+  first (count, size, breakdown by ref, job or package), ask before deleting, and need `--yes`
+  without a terminal (exit code 3 otherwise).
+  - Locked or protected items are reported and skipped.
+  - Every deletion is recorded in the `oplog`.
+
 ## [0.8.0] - 2026-10-22
 
 ### Added
@@ -176,7 +194,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/hxmn/gled/releases/tag/v0.9.0
 [0.8.0]: https://github.com/hxmn/gled/releases/tag/v0.8.0
 [0.7.0]: https://github.com/hxmn/gled/releases/tag/v0.7.0
 [0.6.0]: https://github.com/hxmn/gled/releases/tag/v0.6.0

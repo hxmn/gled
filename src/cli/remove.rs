@@ -1,0 +1,427 @@
+//! `gled remove artifacts|packages --older-than DURATION` (plan 0010, ADR-0009).
+
+use std::collections::BTreeMap;
+
+use anyhow::Result;
+use clap::{Args, Subcommand};
+use serde::Serialize;
+
+use super::Ctx;
+use crate::api::Client;
+use crate::api::endpoints::write as w;
+use crate::auth;
+use crate::config::{Config, registry};
+use crate::exit::{Exit, ExitError};
+use crate::output::human_size;
+use crate::remove::{
+    self, ArtifactOpts, ArtifactSelection, Deleted, PackageOpts, PackageSelection,
+};
+use crate::session::{self, Target};
+use crate::ui;
+use crate::workspace::{self, Kind, Workspace};
+
+#[derive(Debug, Subcommand)]
+pub enum RemoveCmd {
+    /// Delete CI/CD job artifacts older than a duration (job logs are kept)
+    Artifacts(ArtifactArgs),
+    /// Delete package versions older than a duration
+    Packages(PackageArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct Common {
+    /// Age threshold, e.g. 7d, 7d8h, 2w, 36h
+    #[arg(long, value_name = "DURATION")]
+    pub older_than: String,
+    /// Show what would be deleted and exit
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Do not ask for confirmation
+    #[arg(short, long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ArtifactArgs {
+    #[command(flatten)]
+    pub common: Common,
+    /// Only jobs whose ref matches GLOB
+    #[arg(long = "ref", value_name = "GLOB")]
+    pub git_ref: Option<String>,
+    /// Only jobs whose name matches GLOB
+    #[arg(long, value_name = "GLOB")]
+    pub job: Option<String>,
+    /// Also delete artifacts of the latest successful pipeline of each ref
+    #[arg(long)]
+    pub no_keep_latest_per_ref: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PackageArgs {
+    #[command(flatten)]
+    pub common: Common,
+    /// Only this package type (generic, npm, maven, pypi, ...)
+    #[arg(long = "type", value_name = "TYPE")]
+    pub package_type: Option<String>,
+    /// Only packages whose name matches GLOB
+    #[arg(long, value_name = "GLOB")]
+    pub name: Option<String>,
+    /// Keep the newest N versions of every package regardless of age
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    pub keep_latest: usize,
+}
+
+enum Sel {
+    Artifacts(ArtifactSelection),
+    Packages(PackageSelection),
+}
+
+struct Unit {
+    label: String,
+    ws: Workspace,
+    client: Client,
+    pid: u64,
+    sel: Sel,
+}
+
+impl Unit {
+    fn count_size(&self) -> (usize, u64) {
+        match &self.sel {
+            Sel::Artifacts(s) => (
+                s.candidates.len(),
+                s.candidates.iter().map(|c| c.size).sum(),
+            ),
+            Sel::Packages(s) => (
+                s.candidates.len(),
+                s.candidates.iter().map(|c| c.size).sum(),
+            ),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct UnitOut<'a> {
+    project: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifacts: Option<&'a ArtifactSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    packages: Option<&'a PackageSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'a Deleted>,
+}
+
+pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
+    let common = match &cmd {
+        RemoveCmd::Artifacts(a) => &a.common,
+        RemoveCmd::Packages(p) => &p.common,
+    };
+    let older = registry::parse_duration(&common.older_than)
+        .map_err(|e| ExitError::usage(format!("--older-than: {e}")))?;
+    let cutoff = jiff::Timestamp::now()
+        .checked_sub(jiff::SignedDuration::try_from(older)?)
+        .map_err(|e| ExitError::usage(format!("--older-than: {e}")))?;
+
+    let chain = ctx.require_chain()?;
+    let root = chain.current.clone();
+    let mut projects = Vec::new();
+    if root.kind == Kind::Project {
+        projects.push(root.clone());
+    } else {
+        for p in root.store()?.index_list()? {
+            if let Ok(c) = workspace::open(&root.root.join(&p.local_dir)) {
+                projects.push(c);
+            }
+        }
+    }
+
+    let mut units = Vec::new();
+    for ws in projects {
+        units.push(select(ctx, &ws, &cmd, cutoff)?);
+    }
+    let total: usize = units.iter().map(|u| u.count_size().0).sum();
+    let bytes: u64 = units.iter().map(|u| u.count_size().1).sum();
+    let what = match cmd {
+        RemoveCmd::Artifacts(_) => "job artifact(s)",
+        RemoveCmd::Packages(_) => "package version(s)",
+    };
+    if !ctx.out.json {
+        ctx.out.text(&render_preview(
+            &units,
+            &common.older_than,
+            cutoff,
+            what,
+            total,
+            bytes,
+        ))?;
+    }
+    if total == 0 || common.dry_run {
+        if ctx.out.json {
+            print_json(ctx, &units, &[])?;
+        }
+        return Ok(Exit::Ok);
+    }
+    if !common.yes {
+        if ui::interactive(ctx.global.no_input) {
+            if !ui::confirm(
+                &format!("Permanently delete {total} {what} ({})?", human_size(bytes)),
+                false,
+            )? {
+                return Err(ExitError::new(Exit::Error, "aborted; nothing was deleted").into());
+            }
+        } else {
+            if ctx.out.json {
+                print_json(ctx, &units, &[])?;
+            }
+            return Err(ExitError::new(
+                Exit::ConfirmationRequired,
+                "confirmation required: re-run with --yes, or --dry-run",
+            )
+            .into());
+        }
+    }
+
+    let mut results = Vec::new();
+    for u in &units {
+        let store = u.ws.store()?;
+        let d = match &u.sel {
+            Sel::Artifacts(s) => ctx.block_on(remove::delete_artifacts(
+                &u.client,
+                &store,
+                u.pid,
+                &s.candidates,
+            )),
+            Sel::Packages(s) => ctx.block_on(remove::delete_packages(
+                &u.client,
+                &store,
+                u.pid,
+                &s.candidates,
+            )),
+        };
+        results.push(d);
+    }
+    if ctx.out.json {
+        print_json(ctx, &units, &results)?;
+    } else {
+        let mut lines = Vec::new();
+        for (u, d) in units.iter().zip(&results) {
+            if u.count_size().0 == 0 {
+                continue;
+            }
+            lines.push(format!(
+                "{}: deleted {} {what}, freed {}",
+                u.label,
+                d.deleted,
+                human_size(d.freed)
+            ));
+            for (id, why) in &d.skipped {
+                lines.push(format!("  skipped {id}: {why}"));
+            }
+            for (id, why) in &d.failed {
+                lines.push(format!("  FAILED {id}: {why}"));
+            }
+        }
+        ctx.out.text(&lines.join("\n"))?;
+    }
+    Ok(if results.iter().any(|d| !d.failed.is_empty()) {
+        Exit::Partial
+    } else {
+        Exit::Ok
+    })
+}
+
+fn select(ctx: &Ctx, ws: &Workspace, cmd: &RemoveCmd, cutoff: jiff::Timestamp) -> Result<Unit> {
+    let chain =
+        workspace::discover(&ws.root)?.ok_or_else(|| ExitError::usage("not a workspace"))?;
+    let store = ws.store()?;
+    let label = store
+        .meta_get("project_path")?
+        .unwrap_or_else(|| ws.root.display().to_string());
+    let pid: u64 = store
+        .meta_get("project_id")?
+        .and_then(|p| p.parse().ok())
+        .ok_or_else(|| ExitError::usage(format!("{} has no project id", ws.root.display())))?;
+    let cfg = Config::load(Some(&chain))?;
+    let target = chain
+        .iter()
+        .find_map(|w| Target::from_workspace(w).ok().flatten())
+        .ok_or_else(|| ExitError::usage("this workspace has no GitLab URL; re-run `gled init`"))?;
+    let cred =
+        auth::resolve(Some(&chain), &target.host, |k| std::env::var(k).ok())?.ok_or_else(|| {
+            ExitError::new(
+                Exit::Error,
+                format!("no token for {}; run `gled auth login`", target.host),
+            )
+        })?;
+    let client = session::client(&cfg, &target, cred.token)?;
+    let sel = match cmd {
+        RemoveCmd::Artifacts(a) => {
+            let jobs = ctx.block_on(client.pager(w::project_jobs(pid)).all())?;
+            let opts = ArtifactOpts {
+                cutoff,
+                keep_latest_per_ref: !a.no_keep_latest_per_ref,
+                ref_glob: a.git_ref.clone(),
+                job_glob: a.job.clone(),
+            };
+            Sel::Artifacts(remove::select_artifacts(&jobs, &opts).map_err(ExitError::usage)?)
+        }
+        RemoveCmd::Packages(p) => {
+            let pkgs = match ctx.block_on(
+                client
+                    .pager(w::packages(pid, p.package_type.as_deref()))
+                    .all(),
+            ) {
+                Ok(v) => v,
+                Err(e)
+                    if e.status().map(|s| s.as_u16()) == Some(404)
+                        || e.status().map(|s| s.as_u16()) == Some(403) =>
+                {
+                    Vec::new()
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let opts = PackageOpts {
+                cutoff,
+                keep_latest: p.keep_latest,
+                name_glob: p.name.clone(),
+            };
+            let mut s = remove::select_packages(&pkgs, &opts).map_err(ExitError::usage)?;
+            ctx.block_on(remove::package_sizes(&client, pid, &mut s.candidates))?;
+            Sel::Packages(s)
+        }
+    };
+    Ok(Unit {
+        label,
+        ws: ws.clone(),
+        client,
+        pid,
+        sel,
+    })
+}
+
+fn print_json(ctx: &Ctx, units: &[Unit], results: &[Deleted]) -> Result<()> {
+    let out: Vec<UnitOut> = units
+        .iter()
+        .enumerate()
+        .map(|(i, u)| UnitOut {
+            project: &u.label,
+            artifacts: match &u.sel {
+                Sel::Artifacts(s) => Some(s),
+                _ => None,
+            },
+            packages: match &u.sel {
+                Sel::Packages(s) => Some(s),
+                _ => None,
+            },
+            result: results.get(i),
+        })
+        .collect();
+    ctx.out.json(&out)?;
+    Ok(())
+}
+
+fn breakdown<'a>(items: impl Iterator<Item = (&'a str, u64)>) -> String {
+    let mut m: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+    for (k, s) in items {
+        let e = m.entry(k).or_default();
+        e.0 += 1;
+        e.1 += s;
+    }
+    let mut v: Vec<_> = m.into_iter().collect();
+    v.sort_by_key(|a| std::cmp::Reverse(a.1.1));
+    v.iter()
+        .take(8)
+        .map(|(k, (n, s))| format!("{k} {n} ({})", human_size(*s)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn render_preview(
+    units: &[Unit],
+    older: &str,
+    cutoff: jiff::Timestamp,
+    what: &str,
+    total: usize,
+    bytes: u64,
+) -> String {
+    let mut out = vec![format!(
+        "Candidates older than {older} (before {} UTC):",
+        crate::doc::build::short_time(&cutoff.to_string())
+    )];
+    for u in units {
+        let (n, size) = u.count_size();
+        match &u.sel {
+            Sel::Artifacts(s) => {
+                if n == 0 && s.kept_latest == 0 {
+                    continue;
+                }
+                let mut dates: Vec<&str> = s
+                    .candidates
+                    .iter()
+                    .map(|c| c.finished_at.as_str())
+                    .collect();
+                dates.sort();
+                out.push(format!(
+                    "  {}: {n} {what}, {}{}",
+                    u.label,
+                    human_size(size),
+                    match (dates.first(), dates.last()) {
+                        (Some(a), Some(b)) => format!(
+                            " (oldest {}, newest {})",
+                            &a[..a.len().min(10)],
+                            &b[..b.len().min(10)]
+                        ),
+                        _ => String::new(),
+                    }
+                ));
+                if n > 0 {
+                    out.push(format!(
+                        "    by ref: {}",
+                        breakdown(s.candidates.iter().map(|c| (c.git_ref.as_str(), c.size)))
+                    ));
+                    out.push(format!(
+                        "    by job: {}",
+                        breakdown(s.candidates.iter().map(|c| (c.job.as_str(), c.size)))
+                    ));
+                }
+                if s.kept_latest > 0 {
+                    out.push(format!(
+                        "    kept: {} job(s) ({}) of the latest successful pipeline per ref (use --no-keep-latest-per-ref to include them)",
+                        s.kept_latest,
+                        human_size(s.kept_latest_size)
+                    ));
+                }
+            }
+            Sel::Packages(s) => {
+                if n == 0 && s.kept_latest == 0 {
+                    continue;
+                }
+                out.push(format!("  {}: {n} {what}, {}", u.label, human_size(size)));
+                for c in s.candidates.iter().take(20) {
+                    out.push(format!(
+                        "    {}/{} {} ({}, {})",
+                        c.package_type,
+                        c.name,
+                        c.version,
+                        &c.created_at[..c.created_at.len().min(10)],
+                        human_size(c.size)
+                    ));
+                }
+                if s.candidates.len() > 20 {
+                    out.push(format!("    ... and {} more", s.candidates.len() - 20));
+                }
+                if s.kept_latest > 0 {
+                    out.push(format!(
+                        "    kept: {} newest version(s) (--keep-latest)",
+                        s.kept_latest
+                    ));
+                }
+            }
+        }
+    }
+    if total == 0 {
+        out.push("Nothing to delete.".into());
+    } else {
+        out.push(format!("Total: {total} {what}, {}", human_size(bytes)));
+    }
+    out.join("\n")
+}

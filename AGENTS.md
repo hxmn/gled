@@ -57,7 +57,8 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
    ```
    Run the e2e suite as well when the change touches the API, sync or push and Docker is available:
    ```sh
-   scripts/e2e-gitlab.sh up && GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
+   scripts/e2e-gitlab.sh up && scripts/e2e-gitlab.sh token   # first time: token (seed + runner run automatically)
+   GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
    scripts/e2e-gitlab.sh stop   # the container uses ~3 GB RAM; stop it when done
    ```
 7. **Bump the version and changelog** (ADR-0010).

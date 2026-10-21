@@ -186,3 +186,32 @@ pub fn milestones_list(owner: Owner) -> Request {
 pub fn user_by_username(username: &str) -> Request {
     Request::get("users").query("username", username)
 }
+
+/// All jobs of a project, newest first (keyset). <https://docs.gitlab.com/api/jobs/#list-project-jobs>
+pub fn project_jobs(pid: u64) -> Request {
+    Request::get(format!("projects/{pid}/jobs"))
+        .query("pagination", "keyset")
+        .query("order_by", "id")
+        .query("sort", "desc")
+}
+
+/// Delete a job's artifacts (keeps the log). <https://docs.gitlab.com/api/job_artifacts/#delete-job-artifacts>
+pub fn delete_job_artifacts(pid: u64, job_id: i64) -> Request {
+    Request::delete(format!("projects/{pid}/jobs/{job_id}/artifacts"))
+}
+
+/// <https://docs.gitlab.com/api/packages/#delete-a-project-package>
+pub fn delete_package(pid: u64, package_id: i64) -> Request {
+    Request::delete(format!("projects/{pid}/packages/{package_id}"))
+}
+
+/// <https://docs.gitlab.com/api/packages/#list-packages>
+pub fn packages(pid: u64, package_type: Option<&str>) -> Request {
+    let mut r = Request::get(format!("projects/{pid}/packages"))
+        .query("order_by", "created_at")
+        .query("sort", "desc");
+    if let Some(t) = package_type {
+        r = r.query("package_type", t);
+    }
+    r
+}
