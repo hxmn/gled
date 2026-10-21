@@ -120,6 +120,39 @@ fn s(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_string)
 }
 
+/// A label entry from a GitLab label object.
+pub fn label_from_json(v: &Value) -> LabelEntry {
+    LabelEntry {
+        id: v.get("id").and_then(Value::as_i64),
+        name: s(v, "name").unwrap_or_default(),
+        color: s(v, "color"),
+        description: s(v, "description").filter(|d| !d.is_empty()),
+        priority: v.get("priority").and_then(Value::as_i64),
+    }
+}
+
+/// A milestone entry from a GitLab milestone object.
+pub fn milestone_from_json(v: &Value) -> MilestoneEntry {
+    MilestoneEntry {
+        id: v.get("id").and_then(Value::as_i64),
+        title: s(v, "title").unwrap_or_default(),
+        description: s(v, "description").filter(|d| !d.is_empty()),
+        state: s(v, "state"),
+        start_date: s(v, "start_date"),
+        due_date: s(v, "due_date"),
+    }
+}
+
+fn raws(store: &Store, sql: &str) -> Result<Vec<Value>> {
+    let mut stmt = store.conn().prepare(sql)?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for raw in rows {
+        out.push(serde_json::from_str(&raw?).unwrap_or(Value::Null));
+    }
+    Ok(out)
+}
+
 /// Labels from the DB: project labels only in project workspaces, all rows in group roots.
 pub fn labels_from_db(store: &Store, project_only: bool) -> Result<Vec<LabelEntry>> {
     let sql = if project_only {
@@ -127,20 +160,7 @@ pub fn labels_from_db(store: &Store, project_only: bool) -> Result<Vec<LabelEntr
     } else {
         "SELECT raw FROM labels ORDER BY name"
     };
-    let mut stmt = store.conn().prepare(sql)?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    let mut out = Vec::new();
-    for raw in rows {
-        let v: Value = serde_json::from_str(&raw?).unwrap_or(Value::Null);
-        out.push(LabelEntry {
-            id: v.get("id").and_then(Value::as_i64),
-            name: s(&v, "name").unwrap_or_default(),
-            color: s(&v, "color"),
-            description: s(&v, "description").filter(|d| !d.is_empty()),
-            priority: v.get("priority").and_then(Value::as_i64),
-        });
-    }
-    Ok(out)
+    Ok(raws(store, sql)?.iter().map(label_from_json).collect())
 }
 
 /// Milestones from the DB: project milestones only in project workspaces, all in group roots.
@@ -150,21 +170,7 @@ pub fn milestones_from_db(store: &Store, project_only: bool) -> Result<Vec<Miles
     } else {
         "SELECT raw FROM milestones ORDER BY title"
     };
-    let mut stmt = store.conn().prepare(sql)?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    let mut out = Vec::new();
-    for raw in rows {
-        let v: Value = serde_json::from_str(&raw?).unwrap_or(Value::Null);
-        out.push(MilestoneEntry {
-            id: v.get("id").and_then(Value::as_i64),
-            title: s(&v, "title").unwrap_or_default(),
-            description: s(&v, "description").filter(|d| !d.is_empty()),
-            state: s(&v, "state"),
-            start_date: s(&v, "start_date"),
-            due_date: s(&v, "due_date"),
-        });
-    }
-    Ok(out)
+    Ok(raws(store, sql)?.iter().map(milestone_from_json).collect())
 }
 
 #[cfg(test)]

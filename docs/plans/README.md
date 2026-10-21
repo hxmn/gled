@@ -13,6 +13,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0006](0006-m4-pull-engine.md) | M4: pull engine | Done |
 | [0007](0007-m5-documents.md) | M5: documents, render and parse | Done |
 | [0008](0008-m6-status-merge.md) | M6: status, diff, restore, merge on pull | Done |
+| [0009](0009-m7-push.md) | M7: push | Done |
 
 ## Template
 

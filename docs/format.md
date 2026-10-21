@@ -128,6 +128,28 @@ Markers are HTML comments that start in column 0. They are invisible when the ma
   actions and run when GitLab saves the text. `gled push` warns about them (see
   `push.quick_actions`).
 
+## What push does with your edits
+
+`gled push` turns the differences between each file and its last-pulled version into API calls:
+
+| Edit | API call |
+|------|----------|
+| Front matter fields | One update: `add_labels`/`remove_labels`, assignee/reviewer ids, `milestone_id`, `state_event` (`close`/`reopen`), the title with the `Draft: ` prefix when `draft: true` |
+| `state: merged` | Merge, guarded by the head commit (`sha`). Needs confirmation. |
+| Description | Part of the update |
+| Your own comment's text | Edit of that comment |
+| Text under `<!-- gled:reply -->` | Reply in the thread |
+| Text under `<!-- gled:new -->` | New comment |
+| `[ ]` ↔ `[x]` | Resolve or unresolve the thread (MRs only) |
+| A new file in `mrs/new/` or `issues/new/` | Create it; the file then moves to its normal location |
+| Wiki file added, changed or deleted | Create, update or delete the page (deletion needs confirmation) |
+| `labels.yaml` / `milestones.yaml` entries | Create, update or delete (deletion needs confirmation) |
+
+- **Staleness.** An item that changed on GitLab since your last pull is skipped. Pull first, then
+  push again.
+- **Afterwards.** Files are rebuilt from the server's data. Anything that failed stays in the file
+  for the next push.
+
 ## New MRs and issues
 
 `gled mr new "Title" --source feat/x [--target main]` and `gled issue new "Title"` write a scaffold

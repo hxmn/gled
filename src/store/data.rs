@@ -288,6 +288,28 @@ pub fn replace_wiki(conn: &Connection, pages: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// Insert or replace one wiki page (after a push).
+pub fn upsert_wiki_page(conn: &Connection, x: &Value) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO wiki_pages (slug, title, format, content, raw, synced_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            s(x, "/slug").unwrap_or_default(),
+            s(x, "/title").unwrap_or_default(),
+            s(x, "/format").unwrap_or_else(|| "markdown".into()),
+            s(x, "/content").unwrap_or_default(),
+            x.to_string(),
+            now()
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_wiki_page(conn: &Connection, slug: &str) -> Result<()> {
+    conn.execute("DELETE FROM wiki_pages WHERE slug = ?1", [slug])?;
+    Ok(())
+}
+
 pub fn replace_environments(conn: &Connection, envs: &[Value]) -> Result<()> {
     let ts = now();
     conn.execute("DELETE FROM environments", [])?;

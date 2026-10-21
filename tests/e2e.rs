@@ -312,3 +312,163 @@ fn init_with_pull_and_incremental_comment_detection() {
         "comment on a merged MR was not picked up by the incremental pull"
     );
 }
+
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn push_round_trip() {
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let tag = format!("e2e{}", std::process::id());
+    let run = |dir: &std::path::Path, args: &[&str]| -> (Option<i32>, String) {
+        let out = common::gled(&cfg)
+            .arg("-C")
+            .arg(dir)
+            .arg("--no-input")
+            .args(args)
+            .write_stdin(format!("{token}\n"))
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.code(), text)
+    };
+    let (code, out) = run(
+        tmp.path(),
+        &[
+            "init",
+            "web",
+            "--url",
+            &url,
+            "--token-stdin",
+            "--project",
+            "gled-e2e/web",
+        ],
+    );
+    assert_eq!(code, Some(0), "{out}");
+    let web = tmp.path().join("web");
+    let mr = std::fs::read_dir(web.join("mrs/active"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("1-"))
+        .unwrap();
+    let mut d =
+        gled::doc::parse(gled::doc::Kind::Mr, &std::fs::read_to_string(&mr).unwrap()).unwrap();
+    d.labels.push(tag.clone());
+    d.new_comments.push(format!("comment {tag}"));
+    std::fs::write(&mr, gled::doc::render(&d)).unwrap();
+    let (code, out) = run(&web, &["issue", "new", &format!("Issue {tag}")]);
+    assert_eq!(code, Some(0), "{out}");
+    std::fs::write(web.join(format!("wiki/{tag}.md")), format!("Page {tag}\n")).unwrap();
+
+    let (code, out) = run(&web, &["push", "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+
+    // Verify on the server.
+    let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
+        .as_i64()
+        .unwrap();
+    let m = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/merge_requests/1"),
+        None,
+    );
+    assert!(
+        m["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == &serde_json::json!(tag)),
+        "{m}"
+    );
+    let notes = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/merge_requests/1/notes?per_page=100"),
+        None,
+    );
+    assert!(
+        notes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["body"] == format!("comment {tag}"))
+    );
+    let issues = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/issues?search={tag}"),
+        None,
+    );
+    let issue_iid = issues[0]["iid"].as_i64().expect("issue created");
+    let page = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/wikis/{tag}"),
+        None,
+    );
+    assert_eq!(page["content"], format!("Page {tag}\n"));
+
+    // After the push everything is clean, locally and remotely.
+    let (code, out) = run(&web, &["status", "--exit-code"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("up to date"), "{out}");
+
+    // Clean up through gled too: remove the label, close the issue, delete the page.
+    let mut d =
+        gled::doc::parse(gled::doc::Kind::Mr, &std::fs::read_to_string(&mr).unwrap()).unwrap();
+    d.labels.retain(|l| l != &tag);
+    std::fs::write(&mr, gled::doc::render(&d)).unwrap();
+    let issue_file = std::fs::read_dir(web.join("issues/open"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&format!("{issue_iid}-"))
+        })
+        .expect("created issue file");
+    let text =
+        std::fs::read_to_string(&issue_file)
+            .unwrap()
+            .replacen("state: opened", "state: closed", 1);
+    std::fs::write(&issue_file, text).unwrap();
+    std::fs::remove_file(web.join(format!("wiki/{tag}.md"))).unwrap();
+    let (code, out) = run(&web, &["push", "--yes"]);
+    assert_eq!(code, Some(3), "deletion needs --allow-delete: {out}");
+    let (code, out) = run(&web, &["push", "--yes", "--allow-delete"]);
+    assert_eq!(code, Some(0), "{out}");
+    let page = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/wikis/{tag}"),
+        None,
+    );
+    assert!(page.get("slug").is_none(), "page should be gone: {page}");
+    assert_eq!(
+        api(
+            &url,
+            &token,
+            "GET",
+            &format!("projects/{pid}/issues/{issue_iid}"),
+            None
+        )["state"],
+        "closed"
+    );
+    let (code, out) = run(&web, &["status", "--exit-code", "--offline"]);
+    assert_eq!(code, Some(0), "{out}");
+}

@@ -257,42 +257,111 @@ impl RemoteStatus {
     }
 }
 
-async fn count(client: &Client, req: Request) -> crate::api::Result<(u64, bool)> {
-    let resp = client.send(&req.query("per_page", 1)).await?;
-    match resp.header("x-total").and_then(|t| t.parse().ok()) {
-        Some(n) => Ok((n, false)),
-        None => {
-            let n = resp.body.as_array().map_or(0, |a| a.len() as u64);
-            Ok((n, n > 0))
-        }
+/// What the local database already knows, to discount items that changed only because gled
+/// itself synced or pushed them.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    /// `(iid, updated_at)` of MRs and issues.
+    pub mrs: std::collections::BTreeMap<i64, String>,
+    pub issues: std::collections::BTreeMap<i64, String>,
+    /// `(id, updated_at)` of pipelines.
+    pub pipelines: std::collections::BTreeMap<i64, String>,
+    pub note_ids: std::collections::BTreeSet<i64>,
+}
+
+impl Known {
+    pub fn load(store: &Store) -> Result<Self, StoreError> {
+        let map = |sql: &str| -> Result<std::collections::BTreeMap<i64, String>, StoreError> {
+            let mut st = store.conn().prepare(sql)?;
+            let rows = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                ))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        let mut st = store.conn().prepare("SELECT id FROM notes")?;
+        let note_ids = st
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self {
+            mrs: map("SELECT iid, updated_at FROM merge_requests WHERE deleted_at IS NULL")?,
+            issues: map("SELECT iid, updated_at FROM issues WHERE deleted_at IS NULL")?,
+            pipelines: map("SELECT id, updated_at FROM pipelines")?,
+            note_ids,
+        })
     }
 }
 
-/// Ask GitLab what changed since the watermarks in `store` (cheap: one request per resource).
+/// Items in the first page (100) of `req` that the database does not know in this version.
+async fn count_new(
+    client: &Client,
+    req: Request,
+    key: &str,
+    known: &std::collections::BTreeMap<i64, String>,
+) -> crate::api::Result<(u64, bool)> {
+    let resp = client.send(&req.query("per_page", 100)).await?;
+    let items = resp.body.as_array().cloned().unwrap_or_default();
+    let capped = items.len() >= 100;
+    let n = items
+        .iter()
+        .filter(|x| {
+            let k = x.get(key).and_then(Value::as_i64).unwrap_or_default();
+            let at = x
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            known.get(&k).map(String::as_str) != Some(at)
+        })
+        .count() as u64;
+    Ok((n, capped))
+}
+
+/// Ask GitLab what changed since the watermarks, ignoring what the database already has.
 pub async fn remote_status(
     client: &Client,
     pid: u64,
     wm_mrs: Option<String>,
     wm_issues: Option<String>,
     wm_pipelines: Option<String>,
+    known: &Known,
 ) -> crate::api::Result<RemoteStatus> {
     let mut st = RemoteStatus::default();
     if let Some(w) = &wm_mrs {
-        let (n, c) = count(client, ep::merge_requests(pid, "all", Some(w))).await?;
+        let (n, c) = count_new(
+            client,
+            ep::merge_requests(pid, "all", Some(w)),
+            "iid",
+            &known.mrs,
+        )
+        .await?;
         st.merge_requests = n;
         st.capped |= c;
     }
     if let Some(w) = &wm_issues {
-        let (n, c) = count(client, ep::issues(pid, "all", Some(w))).await?;
+        let (n, c) = count_new(
+            client,
+            ep::issues(pid, "all", Some(w)),
+            "iid",
+            &known.issues,
+        )
+        .await?;
         st.issues = n;
         st.capped |= c;
     }
     if let Some(w) = &wm_pipelines {
-        let (n, c) = count(client, ep::pipelines(pid, Some(w), false)).await?;
+        let (n, c) = count_new(
+            client,
+            ep::pipelines(pid, Some(w), false),
+            "id",
+            &known.pipelines,
+        )
+        .await?;
         st.pipelines = n;
         st.capped |= c;
     }
-    // Comments do not bump updated_at (ADR-0015): count comment events newer than the watermark.
+    // Comments do not bump updated_at (ADR-0015): count comment events for notes not in the DB.
     let earliest = crate::sync::earlier(wm_mrs.clone(), wm_issues.clone());
     if let Some(w) = earliest
         && let Some(day) = crate::sync::day_before(&w)
@@ -301,17 +370,14 @@ pub async fn remote_status(
             .send(&ep::comment_events(pid, &day).query("per_page", 100))
             .await?
             .body;
-        let since: Option<jiff::Timestamp> = w.parse().ok();
         st.comments = events
             .as_array()
             .map(|a| {
                 a.iter()
                     .filter(|e| {
-                        let at: Option<jiff::Timestamp> = e
-                            .get("created_at")
-                            .and_then(Value::as_str)
-                            .and_then(|t| t.parse().ok());
-                        matches!((at, since), (Some(a), Some(s)) if a > s)
+                        e.get("target_id")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|id| !known.note_ids.contains(&id))
                     })
                     .count() as u64
             })

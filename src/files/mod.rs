@@ -301,7 +301,7 @@ fn merge_into(
 }
 
 /// Remove `path` and then empty parent directories up to (not including) `root`.
-fn remove_file(root: &Path, path: &Path) -> Result<()> {
+pub fn remove_file(root: &Path, path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}

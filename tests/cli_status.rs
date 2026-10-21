@@ -311,37 +311,36 @@ async fn invalid_files_are_left_alone_by_pull() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_reports_remote_changes() {
     let t = T::new().await;
+    // Remote: MR 1 unchanged (same updated_at as in the DB), MR 2 changed, MR 7 new.
+    let mrs: Vec<Value> = serde_json::from_value(common::fixture("merge_requests.json")).unwrap();
+    let mut listed: Vec<Value> = mrs
+        .iter()
+        .filter(|m| m["iid"] == 1 || m["iid"] == 2)
+        .cloned()
+        .collect();
+    listed[1]["updated_at"] = "2030-01-01T00:00:00.000Z".into();
+    let mut new = listed[0].clone();
+    new["iid"] = 7.into();
+    listed.push(new);
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/merge_requests"))
-        .and(wiremock::matchers::query_param("per_page", "1"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-total", "2")
-                .set_body_json(serde_json::json!([{}])),
-        )
-        .with_priority(1)
-        .mount(&t.server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/projects/1/issues"))
-        .and(wiremock::matchers::query_param("per_page", "1"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-total", "0")
-                .set_body_json(serde_json::json!([])),
-        )
+        .and(wiremock::matchers::query_param("per_page", "100"))
+        .and(wiremock::matchers::query_param_contains(
+            "updated_after",
+            "T",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listed))
         .with_priority(1)
         .mount(&t.server)
         .await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/pipelines"))
         .and(query_param_is_missing("source"))
-        .and(wiremock::matchers::query_param("per_page", "1"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-total", "0")
-                .set_body_json(serde_json::json!([])),
-        )
+        .and(wiremock::matchers::query_param_contains(
+            "updated_after",
+            "T",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
         .with_priority(1)
         .mount(&t.server)
         .await;
@@ -351,7 +350,5 @@ async fn status_reports_remote_changes() {
         .arg("status")
         .assert()
         .success()
-        .stdout(predicates::str::contains(
-            "Remote: 2 merge requests updated",
-        ));
+        .stdout(predicates::str::contains("Remote: 2 merge requests"));
 }

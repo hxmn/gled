@@ -8,6 +8,7 @@ mod init;
 mod issue;
 mod mr;
 mod pull;
+mod push;
 mod restore;
 mod scaffold;
 mod status;
@@ -95,6 +96,8 @@ pub enum Command {
     Init(init::InitArgs),
     /// Fetch GitLab data into the workspace (incremental after the first run)
     Pull(pull::PullArgs),
+    /// Send local edits to GitLab (shows a plan and asks first)
+    Push(push::PushArgs),
     /// Show local edits, conflicts and remote changes not yet pulled
     Status(status::StatusArgs),
     /// Show field-level changes of local files
@@ -210,6 +213,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
     match cli.command {
         Some(Command::Init(args)) => init::run(&ctx, args),
         Some(Command::Pull(args)) => pull::run(&ctx, args),
+        Some(Command::Push(args)) => push::run(&ctx, args),
         Some(Command::Status(args)) => status::run(&ctx, args),
         Some(Command::Diff(args)) => diff::run(&ctx, args),
         Some(Command::Restore(args)) => restore::run(&ctx, args),

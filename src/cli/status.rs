@@ -122,7 +122,8 @@ fn section(
         if a.is_none() && b.is_none() {
             remote_error = Some("never pulled; run `gled pull`".into());
         } else {
-            match ctx.block_on(status::remote_status(client, pid, a, b, c)) {
+            let known = status::Known::load(&store)?;
+            match ctx.block_on(status::remote_status(client, pid, a, b, c, &known)) {
                 Ok(r) => remote = Some(r),
                 Err(e) => remote_error = Some(format!("unavailable ({e})")),
             }

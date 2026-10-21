@@ -68,14 +68,16 @@ gled restore mrs/active/1-add-login-page.md    # discard local edits
 `gled pull` merges remote changes into files you edited. Conflicts are marked in the file, as in
 git.
 
-Planned core workflow (see the roadmap):
+Send edits to GitLab:
 
 ```sh
-gled init            # log in, choose a project (or a group or the instance), pull
-gled status          # local edits vs the server
-gled push            # send edits to GitLab (shows a plan and asks first)
-gled pull            # fetch remote changes and merge them with your local edits
+gled push --dry-run                 # the plan only
+gled push                           # show the plan, ask, apply
+gled push --yes --allow-merge       # non-interactive; merges/deletions need explicit flags
 ```
+
+The core loop: `gled init` → `gled pull` → edit files → `gled status` / `gled diff` →
+`gled push` → `gled pull`.
 
 ## Exit codes
 

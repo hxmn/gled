@@ -6,6 +6,37 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-10-22
+
+### Added
+
+- `gled push [PATH...] [--dry-run] [--yes] [--allow-merge] [--allow-delete]` sends local edits
+  to GitLab. It can update:
+  - MR and issue fields: title, draft, state, labels, milestone, assignees, reviewers, target
+    branch, squash, delete-source-branch, confidential, due date, weight, discussion lock
+  - descriptions
+  - comments: new comments, replies, edits of your own comments, resolving and unresolving threads
+- It also merges MRs (`state: merged`, guarded by the head commit), creates MRs and issues from
+  `mrs/new/` and `issues/new/`, creates, updates and deletes wiki pages, and creates, updates and
+  deletes entries in `labels.yaml` and `milestones.yaml`.
+- Push always shows its plan first:
+  - It asks before changing anything, and asks again for merges and deletions.
+  - Without a terminal it needs `--yes`, plus `--allow-merge` / `--allow-delete` for those
+    operations (exit code 3 otherwise).
+  - It warns about labels that do not exist yet and about `/quick action` lines
+    (`push.quick_actions`).
+  - It blocks files with conflicts, unknown users or milestones, and more than one assignee on
+    GitLab CE.
+- Before writing, push checks that each item is still as you last pulled it. Items that changed on
+  GitLab in the meantime are skipped with a hint to pull.
+- After pushing, files are rebuilt from the server data. Operations that failed stay in the file,
+  so re-running push retries only those and never posts a comment twice. Every operation is
+  recorded in the workspace database's `oplog` table.
+
+### Changed
+
+- `gled status` no longer reports gled's own pushes or already-pulled comments as remote changes.
+
 ## [0.7.0] - 2026-10-22
 
 ### Added
@@ -145,7 +176,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/hxmn/gled/releases/tag/v0.8.0
 [0.7.0]: https://github.com/hxmn/gled/releases/tag/v0.7.0
 [0.6.0]: https://github.com/hxmn/gled/releases/tag/v0.6.0
 [0.5.0]: https://github.com/hxmn/gled/releases/tag/v0.5.0
