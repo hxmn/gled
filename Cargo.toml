@@ -1,0 +1,33 @@
+[package]
+name = "gled"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "GitLab EDitor: mirror GitLab projects locally, edit MRs/issues as files, push changes back, analyze offline"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/hxmn/gled"
+readme = "README.md"
+keywords = ["gitlab", "cli", "sqlite", "offline"]
+categories = ["command-line-utilities", "development-tools"]
+include = ["src/**", "templates/**", "CHANGELOG.md", "README.md", "LICENSE-*", "build.rs"]
+
+[dependencies]
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.6.11"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+insta = "1.49.0"
+predicates = "3.1.4"
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

@@ -1,0 +1,58 @@
+# gled — GitLab EDitor
+
+gled mirrors a GitLab project, group or whole instance into a local directory. Its data goes into a
+SQLite database for offline analysis. Merge requests, issues, wiki pages, labels and milestones
+become editable files, and gled pushes your edits back to the server safely.
+
+> **Status:** early development. See the [roadmap](docs/plans/0001-gled-v1-roadmap.md) for what
+> works today and what is planned. `gled --changelog` shows what is in your build.
+
+## Install
+
+Prebuilt binaries for Linux and macOS (x86_64 and aarch64) are attached to every
+[GitHub release](https://github.com/hxmn/gled/releases). From source:
+
+```sh
+cargo install --git https://github.com/hxmn/gled
+```
+
+## Usage
+
+```sh
+gled --help              # commands and options
+gled --version           # version
+gled --changelog         # what changed in this version
+gled --full-changelog    # every version
+gled --agents            # write AGENTS.md so coding agents know how to drive gled
+gled completions zsh     # shell completions
+```
+
+Planned core workflow (see the roadmap):
+
+```sh
+gled init            # log in, choose a project (or a group or the instance), fetch everything
+gled status          # local edits vs the server
+gled push            # send edits to GitLab (shows a plan and asks first)
+gled pull            # fetch remote changes and merge them with your local edits
+```
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | OK |
+| 1 | Error |
+| 2 | Usage error |
+| 3 | Confirmation required (no TTY and no `--yes`) |
+| 4 | Partial failure |
+| 5 | Blocked by conflicts or invalid files |
+
+## Development
+
+Conventions for contributors and coding agents are in [AGENTS.md](AGENTS.md). Architecture
+decisions are in [docs/adrs](docs/adrs/README.md), and plans are in [docs/plans](docs/plans/README.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option.

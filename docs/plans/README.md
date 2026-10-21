@@ -1,0 +1,42 @@
+# Plans
+
+Every task gets a plan before any code is written (see `AGENTS.md` → Workflow). Plans are numbered
+`NNNN-<slug>.md` and never renumbered.
+
+| Plan | Title | Status |
+|------|-------|--------|
+| [0001](0001-gled-v1-roadmap.md) | gled v1 roadmap (milestones M0–M11) | Approved |
+| [0002](0002-m0-bootstrap.md) | M0: bootstrap and meta flags | Done |
+
+## Template
+
+```markdown
+# Plan NNNN: <title>
+
+- Status: Draft | Approved | In progress | Done
+- Milestone: M<n> (from plan 0001), or "ad hoc"
+- Target version: X.Y.Z
+- Related ADRs: ADR-NNNN, …
+
+## Goal
+<One paragraph: what changes for the user.>
+
+## Key decisions
+<Decisions this task needs. Either "covered by ADR-NNNN", or the question asked of the owner and
+the answer (and the new ADR written for it).>
+
+## Design
+<Modules and files touched, types and functions, data and schema changes, API endpoints (with doc
+links).>
+
+## Steps
+1. …
+
+## Tests
+<What proves it works: unit, property, snapshot, integration (wiremock), e2e.>
+
+## Acceptance criteria
+- [ ] …
+
+## Out of scope
+```

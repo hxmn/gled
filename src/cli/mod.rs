@@ -1,0 +1,207 @@
+//! Command-line interface: argument definitions and dispatch.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context as _, Result};
+use clap::{ArgAction, ArgGroup, Args, CommandFactory, Parser, Subcommand};
+
+use crate::exit::{Exit, ExitError, exit_for};
+use crate::meta::{self, agents, changelog};
+use crate::output::{ColorChoice, Output};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "gled",
+    version,
+    about = "GitLab EDitor: mirror GitLab projects locally, edit MRs and issues as files, push changes back, analyze offline",
+    arg_required_else_help = true,
+    group(ArgGroup::new("meta").args(["changelog", "full_changelog", "agents"]).multiple(false))
+)]
+pub struct Cli {
+    /// Print the changelog for this version
+    #[arg(long)]
+    pub changelog: bool,
+
+    /// Print the full changelog
+    #[arg(long)]
+    pub full_changelog: bool,
+
+    /// Write AGENTS.md (how coding agents should use and test gled) into the current directory
+    #[arg(long)]
+    pub agents: bool,
+
+    #[command(flatten)]
+    pub global: GlobalArgs,
+
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+/// Options accepted by every command.
+#[derive(Debug, Clone, Args)]
+pub struct GlobalArgs {
+    /// Run as if gled was started in DIR
+    #[arg(short = 'C', value_name = "DIR", global = true)]
+    pub dir: Option<PathBuf>,
+
+    /// Machine-readable JSON output
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// More diagnostics on stderr (-v, -vv, -vvv)
+    #[arg(short, long, action = ArgAction::Count, global = true)]
+    pub verbose: u8,
+
+    /// Only print errors on stderr
+    #[arg(short, long, global = true, conflicts_with = "verbose")]
+    pub quiet: bool,
+
+    /// Never prompt; fail instead when input would be needed
+    #[arg(long, global = true)]
+    pub no_input: bool,
+
+    /// When to use colors
+    #[arg(long, value_enum, default_value_t, global = true)]
+    pub color: ColorChoice,
+}
+
+impl GlobalArgs {
+    pub fn verbosity(&self) -> i8 {
+        if self.quiet {
+            -1
+        } else {
+            self.verbose.min(3) as i8
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Print a shell completion script
+    Completions {
+        /// Target shell
+        shell: clap_complete::Shell,
+    },
+}
+
+/// State shared by command handlers.
+pub struct Ctx {
+    pub global: GlobalArgs,
+    pub out: Output,
+    /// The effective working directory (`-C` applied).
+    pub cwd: PathBuf,
+}
+
+/// Entry point used by `main.rs`.
+pub fn main() -> ExitCode {
+    let cli = Cli::parse();
+    crate::logging::init(cli.global.verbosity());
+    match run(cli) {
+        Ok(exit) => exit.into(),
+        Err(err) => {
+            let exit = exit_for(&err);
+            eprintln!("error: {err:#}");
+            exit.into()
+        }
+    }
+}
+
+/// Run a parsed command line.
+pub fn run(cli: Cli) -> Result<Exit> {
+    let cwd = match &cli.global.dir {
+        Some(dir) => std::env::current_dir()
+            .context("cannot determine the current directory")?
+            .join(dir),
+        None => std::env::current_dir().context("cannot determine the current directory")?,
+    };
+    if !cwd.is_dir() {
+        return Err(ExitError::usage(format!("not a directory: {}", cwd.display())).into());
+    }
+    let ctx = Ctx {
+        out: Output::new(cli.global.json, cli.global.color),
+        global: cli.global,
+        cwd,
+    };
+
+    let meta_flag = cli.changelog || cli.full_changelog || cli.agents;
+    if meta_flag && cli.command.is_some() {
+        return Err(ExitError::usage(
+            "--changelog, --full-changelog and --agents cannot be combined with a command",
+        )
+        .into());
+    }
+    if cli.changelog {
+        return print_changelog(&ctx);
+    }
+    if cli.full_changelog {
+        ctx.out.text(&changelog::full(changelog::CHANGELOG))?;
+        return Ok(Exit::Ok);
+    }
+    if cli.agents {
+        return write_agents(&ctx);
+    }
+
+    match cli.command {
+        Some(Command::Completions { shell }) => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "gled", &mut std::io::stdout());
+            Ok(Exit::Ok)
+        }
+        None => {
+            Cli::command().print_help()?;
+            Ok(Exit::Usage)
+        }
+    }
+}
+
+fn print_changelog(ctx: &Ctx) -> Result<Exit> {
+    match changelog::section_for(changelog::CHANGELOG, meta::VERSION) {
+        Some(section) => {
+            if ctx.out.json {
+                ctx.out.json(&serde_json::json!({
+                    "version": meta::VERSION,
+                    "changelog": section.text,
+                }))?;
+            } else {
+                ctx.out.text(section.text)?;
+            }
+            Ok(Exit::Ok)
+        }
+        None => Err(anyhow::anyhow!(
+            "the embedded changelog has no section for {}",
+            meta::VERSION
+        )),
+    }
+}
+
+fn write_agents(ctx: &Ctx) -> Result<Exit> {
+    let outcome = agents::write(&ctx.cwd)
+        .with_context(|| format!("cannot write {}", ctx.cwd.join("AGENTS.md").display()))?;
+    let path = ctx.cwd.join("AGENTS.md");
+    if ctx.out.json {
+        ctx.out.json(&serde_json::json!({
+            "path": path,
+            "outcome": outcome,
+        }))?;
+    } else {
+        let verb = match outcome {
+            agents::Outcome::Created => "Created",
+            agents::Outcome::Updated => "Updated the gled section of",
+            agents::Outcome::Appended => "Appended a gled section to",
+            agents::Outcome::Unchanged => "Already up to date:",
+        };
+        ctx.out.text(&format!("{verb} {}", path.display()))?;
+    }
+    Ok(Exit::Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+}
