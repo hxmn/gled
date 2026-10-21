@@ -1,6 +1,6 @@
 # ADR-0005: Custom thin GitLab REST v4 client
 
-- Status: Accepted
+- Status: Accepted (the auth header was amended by ADR-0014)
 - Date: 2026-10-21
 - Deciders: hxmn
 

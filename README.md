@@ -25,6 +25,8 @@ gled --changelog         # what changed in this version
 gled --full-changelog    # every version
 gled --agents            # write AGENTS.md so coding agents know how to drive gled
 gled completions zsh     # shell completions
+gled auth status         # verify the token (user, scopes, expiry, GitLab version)
+echo "$TOKEN" | gled auth login --url https://gitlab.example.com --token-stdin
 gled config list --all   # every config key, its value and where it comes from
 gled config set fetch.pipelines.since 30d          # in the current workspace
 gled config set --global api.concurrency 4         # for all workspaces

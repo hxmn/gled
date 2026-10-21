@@ -1,5 +1,6 @@
 //! Command-line interface: argument definitions and dispatch.
 
+mod auth;
 mod config;
 
 use std::path::PathBuf;
@@ -81,6 +82,9 @@ impl GlobalArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Manage and verify the GitLab token
+    #[command(subcommand)]
+    Auth(auth::AuthCmd),
     /// Show or change configuration
     #[command(subcommand)]
     Config(config::ConfigCmd),
@@ -103,6 +107,15 @@ impl Ctx {
     /// The workspace chain around the working directory, if any.
     pub fn chain(&self) -> Result<Option<workspace::Chain>> {
         Ok(workspace::discover(&self.cwd)?)
+    }
+
+    /// Run a future on a fresh multi-threaded tokio runtime.
+    pub fn block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("cannot start the async runtime")
+            .block_on(fut)
     }
 
     /// Like [`Ctx::chain`], but outside a workspace is an error with a hint.
@@ -170,6 +183,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
     }
 
     match cli.command {
+        Some(Command::Auth(cmd)) => auth::run(&ctx, cmd),
         Some(Command::Config(cmd)) => config::run(&ctx, cmd),
         Some(Command::Completions { shell }) => {
             let mut cmd = Cli::command();

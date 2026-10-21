@@ -6,6 +6,28 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-10-21
+
+### Added
+
+- `gled auth status | login | logout`. `status` verifies the token against GitLab and shows the
+  user, scopes, expiry, GitLab version and read/write access. It warns when the token expires
+  within 14 days or is read-only.
+- Token storage backends: the workspace database (default), the OS keyring, or a shared
+  `~/.config/gled/hosts.toml`. `GLED_TOKEN` or `GITLAB_TOKEN` override the stored token. Child
+  workspaces can inherit the token of their group/instance root.
+- GitLab API client:
+  - pagination, retries with backoff that honour `Retry-After`/`RateLimit-Reset`, and a
+    concurrency limit (`api.concurrency`)
+  - timeouts (`api.timeout`), extra CA certificates (`tls.ca_file`) and `tls.insecure`
+  - clear errors for 401, 403 and 404, and for TLS and connection problems
+- GitLab versions older than 18.0 are refused (override: `GLED_ALLOW_UNSUPPORTED=1`).
+
+### Security
+
+- The token is sent as `Authorization: Bearer`, so it is never forwarded when GitLab redirects to
+  another host (e.g. an artifact CDN). It is never logged or printed.
+
 ## [0.2.0] - 2026-10-21
 
 ### Added
@@ -34,6 +56,7 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hxmn/gled/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hxmn/gled/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxmn/gled/releases/tag/v0.1.0

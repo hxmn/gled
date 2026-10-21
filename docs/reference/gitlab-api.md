@@ -7,7 +7,7 @@ doc comment (ADR-0005). Fix this file when the docs disagree with it.
 
 ## Auth & identity
 
-- **Header:** `PRIVATE-TOKEN: <t>` is the recommended form; `Authorization: Bearer <t>` also works.
+- **Header:** `PRIVATE-TOKEN: <t>` is the recommended form; `Authorization: Bearer <t>` also works. **gled uses Bearer** (ADR-0014): reqwest strips it on cross-host redirects, so the token never reaches a CDN.
   <https://docs.gitlab.com/api/rest/authentication/>
 - **401 / 403:** 401 means the token is missing or invalid. 403 `insufficient_scope` means a scope
   is missing; the body and the `WWW-Authenticate` header list the scopes that would work.

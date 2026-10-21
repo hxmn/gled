@@ -5,6 +5,13 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+  # zbus internals (via keyring's Linux Secret Service store) folded into zbus itself; these are
+  # "no longer maintained as a standalone crate" notices with no vulnerability and no upgrade path.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus; informational" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus; informational" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus; informational" },
+]
 
 [licenses]
 version = 2

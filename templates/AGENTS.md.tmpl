@@ -28,6 +28,9 @@ offers offline analysis.
 | `gled --version` / `--changelog` / `--full-changelog` | Version and release notes |
 | `gled --agents` | (Re)write this guide into `./AGENTS.md` |
 | `gled completions <shell>` | Shell completion script |
+| `gled auth status [--url URL]` | Verify the token: user, scopes, expiry, GitLab version, read/write |
+| `echo "$TOKEN" \| gled auth login --url URL --token-stdin [--store db\|keyring\|hosts-file]` | Store a token (never type it into an interactive prompt from a script) |
+| `gled auth logout` | Remove the stored token |
 | `gled config list [--all]` | Effective config values and where each comes from |
 | `gled config get KEY` / `set KEY VALUE [--global]` / `unset KEY [--global]` | Read or change config (workspace by default) |
 

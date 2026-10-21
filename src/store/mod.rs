@@ -2,6 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+mod credentials;
+
+pub use credentials::CredRow;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::{M, MigrationDefinitionError, Migrations};
 
