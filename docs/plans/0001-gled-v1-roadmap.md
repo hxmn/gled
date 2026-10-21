@@ -463,7 +463,7 @@ The version shown for each milestone is the target. Before 1.0, minor bumps mark
 ## 6. Progress tracker
 
 - [x] M0: Bootstrap and meta flags (0.1.0)
-- [ ] M1: Workspace, store, config (0.2.0)
+- [x] M1: Workspace, store, config (0.2.0)
 - [ ] M2: Credentials and API foundation (0.3.0)
 - [ ] M3: `gled init` and `gled doctor` (0.4.0)
 - [ ] M4: Pull engine (0.5.0)

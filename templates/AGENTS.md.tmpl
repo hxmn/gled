@@ -28,6 +28,16 @@ offers offline analysis.
 | `gled --version` / `--changelog` / `--full-changelog` | Version and release notes |
 | `gled --agents` | (Re)write this guide into `./AGENTS.md` |
 | `gled completions <shell>` | Shell completion script |
+| `gled config list [--all]` | Effective config values and where each comes from |
+| `gled config get KEY` / `set KEY VALUE [--global]` / `unset KEY [--global]` | Read or change config (workspace by default) |
+
+Config values can also be overridden per run with `GLED_<KEY>` environment variables, e.g.
+`GLED_FETCH_PIPELINES_SINCE=30d`. `gled --json config list --all` lists every key with its source.
+
+## Workspace layout
+
+A workspace is a directory with `.gled/` (database, backups, downloaded blobs, logs). gled finds
+it from any subdirectory. Never edit or commit anything inside `.gled/`.
 
 Global options: `-C <dir>` (run as if in `<dir>`), `--json`, `-v`/`-vv`, `-q`, `--no-input`,
 `--color auto|always|never`. Set `GLED_LOG=gled=debug` for detailed diagnostics on stderr.

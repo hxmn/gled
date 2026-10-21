@@ -1,5 +1,7 @@
 //! Command-line interface: argument definitions and dispatch.
 
+mod config;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -9,6 +11,7 @@ use clap::{ArgAction, ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use crate::exit::{Exit, ExitError, exit_for};
 use crate::meta::{self, agents, changelog};
 use crate::output::{ColorChoice, Output};
+use crate::workspace;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -78,6 +81,9 @@ impl GlobalArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Show or change configuration
+    #[command(subcommand)]
+    Config(config::ConfigCmd),
     /// Print a shell completion script
     Completions {
         /// Target shell
@@ -91,6 +97,27 @@ pub struct Ctx {
     pub out: Output,
     /// The effective working directory (`-C` applied).
     pub cwd: PathBuf,
+}
+
+impl Ctx {
+    /// The workspace chain around the working directory, if any.
+    pub fn chain(&self) -> Result<Option<workspace::Chain>> {
+        Ok(workspace::discover(&self.cwd)?)
+    }
+
+    /// Like [`Ctx::chain`], but outside a workspace is an error with a hint.
+    pub fn require_chain(&self) -> Result<workspace::Chain> {
+        self.chain()?.ok_or_else(|| {
+            ExitError::new(
+                Exit::Error,
+                format!(
+                    "{} is not inside a gled workspace; run `gled init` first (or use -C <dir>)",
+                    self.cwd.display()
+                ),
+            )
+            .into()
+        })
+    }
 }
 
 /// Entry point used by `main.rs`.
@@ -143,6 +170,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
     }
 
     match cli.command {
+        Some(Command::Config(cmd)) => config::run(&ctx, cmd),
         Some(Command::Completions { shell }) => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "gled", &mut std::io::stdout());

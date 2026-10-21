@@ -7,6 +7,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 |------|-------|--------|
 | [0001](0001-gled-v1-roadmap.md) | gled v1 roadmap (milestones M0–M11) | Approved |
 | [0002](0002-m0-bootstrap.md) | M0: bootstrap and meta flags | Done |
+| [0003](0003-m1-workspace-store-config.md) | M1: workspace, store, config | Done |
 
 ## Template
 
