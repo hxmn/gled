@@ -11,6 +11,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0004](0004-m2-credentials-api.md) | M2: credentials and API foundation | Done |
 | [0005](0005-m3-init-doctor.md) | M3: `gled init` and `gled doctor` | Done |
 | [0006](0006-m4-pull-engine.md) | M4: pull engine | Done |
+| [0007](0007-m5-documents.md) | M5: documents, render and parse | Done |
 
 ## Template
 

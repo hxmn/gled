@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 
 mod credentials;
 pub mod data;
+mod docs;
 mod entities;
 
 pub use credentials::CredRow;
+pub use docs::DocRow;
 pub use entities::IndexedProject;
 
 use rusqlite::{Connection, OptionalExtension, params};

@@ -1,0 +1,12 @@
+---
+source: tests/cli_files.rs
+expression: "t.read(\"milestones.yaml\")"
+---
+# Milestones of this workspace. Edit entries, add new ones (without `id`) or remove
+# entries, then run `gled push`. `id` is read-only; state is active or closed.
+- id: 1
+  title: v1.0
+  description: First release
+  state: active
+  start_date: null
+  due_date: 2027-01-31

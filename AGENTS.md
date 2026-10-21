@@ -57,6 +57,7 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
    Run the e2e suite as well when the change touches the API, sync or push and Docker is available:
    ```sh
    scripts/e2e-gitlab.sh up && GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
+   scripts/e2e-gitlab.sh stop   # the container uses ~3 GB RAM; stop it when done
    ```
 7. **Bump the version and changelog** (ADR-0010).
    - Every change that users can see bumps `version` in `Cargo.toml` and adds a
@@ -125,6 +126,6 @@ cargo run -- --help                    # CLI help
 cargo run -- --changelog               # changelog for the current version
 cargo test changelog                   # changelog guard
 cargo insta review                     # review snapshot changes (cargo-insta)
-scripts/e2e-gitlab.sh up|seed|capture|down
+scripts/e2e-gitlab.sh up|token|seed|capture|status|stop|down
 scripts/crate-age.sh <crate>...        # newest releases + the pick that satisfies the 14-day rule
 ```

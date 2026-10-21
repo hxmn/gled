@@ -110,6 +110,8 @@ pub struct Options {
     pub reconcile_every: Duration,
     /// `fetch.users=all`: list every user in instance roots.
     pub users_all: bool,
+    /// `render.system_notes`.
+    pub render_system_notes: bool,
     pub version: GitlabVersion,
 }
 
@@ -137,6 +139,7 @@ impl Options {
                 .duration("sync.reconcile_every")
                 .unwrap_or(Duration::from_secs(7 * 86400)),
             users_all: cfg.str("fetch.users") == Some("all"),
+            render_system_notes: cfg.bool("render.system_notes"),
             version,
         }
     }
@@ -221,6 +224,8 @@ pub struct ProjectReport {
     pub seconds: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<crate::files::FilesReport>,
 }
 
 impl ProjectReport {
@@ -265,6 +270,7 @@ pub async fn pull_project(
         requests: 0,
         seconds: 0.0,
         error: None,
+        files: None,
     };
     let setup = (|| -> Result<(Store, u64, String)> {
         let store = ws.store().map_err(|e| SyncError::Other(e.to_string()))?;
@@ -295,6 +301,9 @@ pub async fn pull_project(
         progress,
     });
     report.groups = groups::run_all(ctx.clone()).await;
+    let (files_group, files) = materialize(&ctx.db, &ws.root, ws.kind, opts).await;
+    report.groups.push(files_group);
+    report.files = files;
     report.requests = client.request_count() - requests_before;
     report.seconds = started.elapsed().as_secs_f64();
     let summary = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -303,6 +312,47 @@ pub async fn pull_project(
         let _ = std::fs::write(logs.join("last-pull.json"), summary);
     }
     report
+}
+
+/// Write files from the database (plan 0007); a failure is reported as the `files` group.
+pub(crate) async fn materialize(
+    db: &Db,
+    root: &std::path::Path,
+    kind: crate::workspace::Kind,
+    opts: &Options,
+) -> (GroupReport, Option<crate::files::FilesReport>) {
+    let root = root.to_path_buf();
+    let build = crate::doc::build::BuildOptions {
+        system_notes: opts.render_system_notes,
+    };
+    let res = db
+        .run(move |s| {
+            crate::files::materialize(&root, s, kind, build)
+                .map_err(|e| SyncError::Other(e.to_string()))
+        })
+        .await;
+    match res {
+        Ok(f) => {
+            let mut detail = format!(
+                "{} written, {} moved, {} removed, {} unchanged",
+                f.written, f.moved, f.removed, f.unchanged
+            );
+            if !f.modified.is_empty() {
+                detail.push_str(&format!(
+                    "; {} with local edits not updated (see `gled status`)",
+                    f.modified.len()
+                ));
+            }
+            for w in &f.warnings {
+                tracing::warn!("{w}");
+            }
+            (
+                GroupReport::ok("files", f.written + f.moved).detail(detail),
+                Some(f),
+            )
+        }
+        Err(e) => (GroupReport::failed("files", &e), None),
+    }
 }
 
 /// `ts - minutes`, as RFC 3339 (GitLab timestamps such as `2026-10-21T21:04:24.608Z`).

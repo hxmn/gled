@@ -1,0 +1,46 @@
+---
+source: tests/cli_files.rs
+expression: "t.read(\"issues/open/1-crash-on-start.md\")"
+---
+---
+iid: 1
+title: Crash on start
+state: opened  # opened | closed
+labels: [bug, priority::high]
+milestone: v1.0  # milestone title
+assignees: [root]  # usernames
+confidential: false
+due_date: null  # YYYY-MM-DD
+weight: null
+discussion_locked: false
+meta:  # read-only, set by GitLab
+  format: 1
+  id: 1
+  author: root
+  issue_type: issue
+  user_notes_count: 1
+  created_at: 2026-10-21T21:04:29.467Z
+  updated_at: 2026-10-21T21:04:29.467Z
+  reference: gled-e2e/web#1
+  web_url: https://gitlab.example.com/gled-e2e/web/-/work_items/1
+---
+
+Steps:
+1. start
+2. crash
+
+<!-- gled:discussions -->
+## Discussions
+
+<!-- gled:thread id=8834a92d758e809b962f3aeae1d1d2b8f0912426 resolvable=false -->
+### root · 2026-10-21 21:04
+
+<!-- gled:note id=17 author=root -->
+I can reproduce this.
+
+<!-- gled:reply -->
+
+<!-- gled:comments -->
+## New comment
+
+<!-- gled:new -->

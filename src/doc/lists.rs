@@ -1,0 +1,215 @@
+//! `labels.yaml` and `milestones.yaml`: editable lists keyed by read-only `id` (ADR-0007).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{ParseError, yaml};
+use crate::store::{Result, Store};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabelEntry {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub priority: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MilestoneEntry {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// `active` or `closed`.
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub due_date: Option<String>,
+}
+
+const LABELS_HEADER: &str = "# Labels of this workspace. Edit entries, add new ones (without `id`) or remove\n\
+# entries, then run `gled push`. `id` is read-only. Inherited group labels are listed in\n\
+# the group workspace's labels.yaml.\n";
+
+const MILESTONES_HEADER: &str = "# Milestones of this workspace. Edit entries, add new ones (without `id`) or remove\n\
+# entries, then run `gled push`. `id` is read-only; state is active or closed.\n";
+
+fn opt(s: &Option<String>) -> String {
+    yaml::opt_scalar(s.as_deref())
+}
+
+pub fn render_labels(entries: &[LabelEntry]) -> String {
+    let mut out = String::from(LABELS_HEADER);
+    if entries.is_empty() {
+        out.push_str("[]\n");
+    }
+    for e in entries {
+        if let Some(id) = e.id {
+            out.push_str(&format!(
+                "- id: {id}\n  name: {}\n",
+                yaml::scalar(&e.name, false)
+            ));
+        } else {
+            out.push_str(&format!("- name: {}\n", yaml::scalar(&e.name, false)));
+        }
+        out.push_str(&format!("  color: {}\n", opt(&e.color)));
+        out.push_str(&format!("  description: {}\n", opt(&e.description)));
+        out.push_str(&format!(
+            "  priority: {}\n",
+            e.priority.map_or("null".into(), |p| p.to_string())
+        ));
+    }
+    out
+}
+
+pub fn render_milestones(entries: &[MilestoneEntry]) -> String {
+    let mut out = String::from(MILESTONES_HEADER);
+    if entries.is_empty() {
+        out.push_str("[]\n");
+    }
+    for e in entries {
+        if let Some(id) = e.id {
+            out.push_str(&format!(
+                "- id: {id}\n  title: {}\n",
+                yaml::scalar(&e.title, false)
+            ));
+        } else {
+            out.push_str(&format!("- title: {}\n", yaml::scalar(&e.title, false)));
+        }
+        out.push_str(&format!("  description: {}\n", opt(&e.description)));
+        out.push_str(&format!("  state: {}\n", opt(&e.state)));
+        out.push_str(&format!("  start_date: {}\n", opt(&e.start_date)));
+        out.push_str(&format!("  due_date: {}\n", opt(&e.due_date)));
+    }
+    out
+}
+
+fn parse_list<T: for<'de> Deserialize<'de>>(text: &str) -> Result<Vec<T>, ParseError> {
+    let text = text.replace("\r\n", "\n");
+    let has_content = text
+        .lines()
+        .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+    if !has_content {
+        return Ok(Vec::new());
+    }
+    serde_saphyr::from_str::<Vec<T>>(&text).map_err(|e| {
+        let (line, _, message) = yaml::error_location(&e.to_string());
+        ParseError { line, message }
+    })
+}
+
+pub fn parse_labels(text: &str) -> Result<Vec<LabelEntry>, ParseError> {
+    parse_list(text)
+}
+
+pub fn parse_milestones(text: &str) -> Result<Vec<MilestoneEntry>, ParseError> {
+    parse_list(text)
+}
+
+fn s(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Labels from the DB: project labels only in project workspaces, all rows in group roots.
+pub fn labels_from_db(store: &Store, project_only: bool) -> Result<Vec<LabelEntry>> {
+    let sql = if project_only {
+        "SELECT raw FROM labels WHERE is_project_label = 1 ORDER BY name"
+    } else {
+        "SELECT raw FROM labels ORDER BY name"
+    };
+    let mut stmt = store.conn().prepare(sql)?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for raw in rows {
+        let v: Value = serde_json::from_str(&raw?).unwrap_or(Value::Null);
+        out.push(LabelEntry {
+            id: v.get("id").and_then(Value::as_i64),
+            name: s(&v, "name").unwrap_or_default(),
+            color: s(&v, "color"),
+            description: s(&v, "description").filter(|d| !d.is_empty()),
+            priority: v.get("priority").and_then(Value::as_i64),
+        });
+    }
+    Ok(out)
+}
+
+/// Milestones from the DB: project milestones only in project workspaces, all in group roots.
+pub fn milestones_from_db(store: &Store, project_only: bool) -> Result<Vec<MilestoneEntry>> {
+    let sql = if project_only {
+        "SELECT raw FROM milestones WHERE project_id IS NOT NULL ORDER BY title"
+    } else {
+        "SELECT raw FROM milestones ORDER BY title"
+    };
+    let mut stmt = store.conn().prepare(sql)?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for raw in rows {
+        let v: Value = serde_json::from_str(&raw?).unwrap_or(Value::Null);
+        out.push(MilestoneEntry {
+            id: v.get("id").and_then(Value::as_i64),
+            title: s(&v, "title").unwrap_or_default(),
+            description: s(&v, "description").filter(|d| !d.is_empty()),
+            state: s(&v, "state"),
+            start_date: s(&v, "start_date"),
+            due_date: s(&v, "due_date"),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_round_trip() {
+        let entries = vec![
+            LabelEntry {
+                id: Some(1),
+                name: "priority::high".into(),
+                color: Some("#D9534F".into()),
+                description: Some("Urgent: drop everything".into()),
+                priority: Some(1),
+            },
+            LabelEntry {
+                id: None,
+                name: "new label".into(),
+                color: None,
+                description: None,
+                priority: None,
+            },
+        ];
+        let text = render_labels(&entries);
+        assert!(text.contains("color: \"#D9534F\""), "{text}");
+        assert_eq!(parse_labels(&text).unwrap(), entries);
+        assert_eq!(parse_labels(&render_labels(&[])).unwrap(), vec![]);
+        let err = parse_labels("- name: x\n  colour: red\n").unwrap_err();
+        assert_eq!(err.line, Some(2));
+    }
+
+    #[test]
+    fn milestones_round_trip() {
+        let entries = vec![MilestoneEntry {
+            id: Some(4),
+            title: "v1.0".into(),
+            description: Some("First release".into()),
+            state: Some("active".into()),
+            start_date: None,
+            due_date: Some("2027-01-31".into()),
+        }];
+        assert_eq!(
+            parse_milestones(&render_milestones(&entries)).unwrap(),
+            entries
+        );
+    }
+}

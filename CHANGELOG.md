@@ -6,6 +6,27 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-10-21
+
+### Added
+
+- `gled pull` writes editable files (format reference in `docs/format.md`):
+  - `mrs/active|closed/<iid>-<slug>.md` and `issues/open|closed/<iid>-<slug>.md`, each with YAML
+    front matter (title, state, draft, branches, labels, milestone, assignees, reviewers, …),
+    the description, and every discussion thread
+  - `wiki/<slug>.md` (raw page content)
+  - `labels.yaml` and `milestones.yaml`
+- Files move between `active`/`closed` when the state changes. Files of items deleted on the
+  server are removed. Files you edited are never overwritten.
+- `gled mr new TITLE --source BRANCH` and `gled issue new TITLE` scaffold files in `mrs/new/` and
+  `issues/new/`.
+- `render.system_notes=true` also shows system notes ("added label X") in files.
+
+### Changed
+
+- The `meta` fields and GitLab error details keep the order GitLab uses, instead of being sorted
+  alphabetically.
+
 ## [0.5.0] - 2026-10-21
 
 ### Added
@@ -103,7 +124,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/hxmn/gled/releases/tag/v0.6.0
 [0.5.0]: https://github.com/hxmn/gled/releases/tag/v0.5.0
 [0.4.0]: https://github.com/hxmn/gled/releases/tag/v0.4.0
 [0.3.0]: https://github.com/hxmn/gled/releases/tag/v0.3.0

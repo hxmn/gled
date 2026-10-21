@@ -6,6 +6,7 @@
 #   scripts/e2e-gitlab.sh seed     create the test group/projects/data (idempotent)
 #   scripts/e2e-gitlab.sh capture  save scrubbed real responses as tests/fixtures/gitlab/web/*
 #   scripts/e2e-gitlab.sh status   show container state and whether the API answers
+#   scripts/e2e-gitlab.sh stop     stop the container (frees ~3 GB RAM; data kept)
 #   scripts/e2e-gitlab.sh down     remove the container and its volumes
 #
 # Then: GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
@@ -248,6 +249,10 @@ status() {
   echo "API: HTTP $(api_code) at $URL/api/v4/version"
 }
 
+stop() {
+  docker stop "$NAME" >/dev/null && echo "stopped $NAME (data kept; \`up\` restarts it)"
+}
+
 down() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker volume rm gled-e2e-config gled-e2e-logs gled-e2e-data >/dev/null 2>&1 || true
@@ -261,6 +266,7 @@ case "${1:-}" in
   seed) seed ;;
   capture) capture ;;
   status) status ;;
+  stop) stop ;;
   down) down ;;
-  *) echo "usage: $0 up|token|seed|capture|status|down" >&2; exit 2 ;;
+  *) echo "usage: $0 up|token|seed|capture|status|stop|down" >&2; exit 2 ;;
 esac

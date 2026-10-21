@@ -52,6 +52,11 @@ gled pull --only mrs,issues     # just some resource groups
 gled pull --full                # refetch everything and detect deletions
 ```
 
+After a pull, the workspace contains editable files: `mrs/active/<iid>-<slug>.md`,
+`issues/open/...`, `wiki/...`, `labels.yaml` and `milestones.yaml`. See
+[docs/format.md](docs/format.md) for the format. `gled mr new` and `gled issue new` scaffold new
+items.
+
 Planned core workflow (see the roadmap):
 
 ```sh

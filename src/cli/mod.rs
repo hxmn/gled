@@ -4,7 +4,10 @@ mod auth;
 mod config;
 mod doctor;
 mod init;
+mod issue;
+mod mr;
 mod pull;
+mod scaffold;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -89,6 +92,12 @@ pub enum Command {
     Init(init::InitArgs),
     /// Fetch GitLab data into the workspace (incremental after the first run)
     Pull(pull::PullArgs),
+    /// Merge request commands
+    #[command(subcommand)]
+    Mr(mr::MrCmd),
+    /// Issue commands
+    #[command(subcommand)]
+    Issue(issue::IssueCmd),
     /// Diagnose connectivity, TLS, token and workspace problems
     Doctor(doctor::DoctorArgs),
     /// Manage and verify the GitLab token
@@ -192,6 +201,8 @@ pub fn run(cli: Cli) -> Result<Exit> {
     match cli.command {
         Some(Command::Init(args)) => init::run(&ctx, args),
         Some(Command::Pull(args)) => pull::run(&ctx, args),
+        Some(Command::Mr(cmd)) => mr::run(&ctx, cmd),
+        Some(Command::Issue(cmd)) => issue::run(&ctx, cmd),
         Some(Command::Doctor(args)) => doctor::run(&ctx, args),
         Some(Command::Auth(cmd)) => auth::run(&ctx, cmd),
         Some(Command::Config(cmd)) => config::run(&ctx, cmd),

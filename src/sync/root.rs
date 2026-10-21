@@ -198,6 +198,9 @@ pub async fn pull_root(
         }
     }
 
+    let (files_group, _) = super::materialize(&db, &ws.root, ws.kind, opts).await;
+    reports.push(files_group);
+
     // 2. Refresh the project index and initialize new projects.
     progress(&label, "projects");
     let target = Target::from_workspace(ws)
@@ -286,6 +289,7 @@ pub async fn pull_root(
                     requests: 0,
                     seconds: 0.0,
                     error: Some(e.to_string()),
+                    files: None,
                 },
             }
         });

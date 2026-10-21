@@ -203,7 +203,7 @@ async fn only_limits_groups() {
         .iter()
         .map(|g| g["group"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(names, ["labels", "wiki"]);
+    assert_eq!(names, ["labels", "wiki", "files"]);
     assert_eq!(t.store().count("merge_requests").unwrap(), 0);
     assert_eq!(
         t.count_requests("/api/v4/projects/1/merge_requests").await,

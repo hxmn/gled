@@ -1,0 +1,27 @@
+---
+source: tests/cli_files.rs
+expression: "t.read(\"labels.yaml\")"
+---
+# Labels of this workspace. Edit entries, add new ones (without `id`) or remove
+# entries, then run `gled push`. `id` is read-only. Inherited group labels are listed in
+# the group workspace's labels.yaml.
+- id: 2
+  name: backend
+  color: "#44AD8E"
+  description: null
+  priority: null
+- id: 4
+  name: bug
+  color: "#FF0000"
+  description: null
+  priority: null
+- id: 1
+  name: frontend
+  color: "#428BCA"
+  description: null
+  priority: null
+- id: 3
+  name: priority::high
+  color: "#D9534F"
+  description: null
+  priority: null

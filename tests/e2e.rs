@@ -235,6 +235,21 @@ fn init_with_pull_and_incremental_comment_detection() {
     assert!(count("SELECT COUNT(*) FROM jobs") >= 2);
     assert_eq!(count("SELECT COUNT(value) FROM ci_variables"), 0);
 
+    // Files were materialized and parse back.
+    let web = tmp.path().join("grp/web");
+    let mr = std::fs::read_dir(web.join("mrs/active"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("1-"))
+        .expect("mrs/active/1-*.md");
+    let doc =
+        gled::doc::parse(gled::doc::Kind::Mr, &std::fs::read_to_string(&mr).unwrap()).unwrap();
+    assert_eq!(doc.iid, Some(1));
+    assert!(!doc.threads.is_empty());
+    assert!(web.join("wiki/home.md").is_file());
+    assert!(web.join("labels.yaml").is_file());
+
     // A comment on the merged MR does not bump its updated_at (ADR-0015) but must still arrive.
     let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
         .as_i64()

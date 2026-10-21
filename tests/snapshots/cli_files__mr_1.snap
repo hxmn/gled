@@ -1,0 +1,73 @@
+---
+source: tests/cli_files.rs
+expression: mr1
+---
+---
+iid: 1
+title: Add login page
+state: opened  # opened | closed | merged
+draft: false
+target_branch: main
+labels: [frontend, priority::high]
+milestone: v1.0  # milestone title
+assignees: [root]  # usernames
+reviewers: [root]
+squash: false
+remove_source_branch: true
+discussion_locked: false
+meta:  # read-only, set by GitLab
+  format: 1
+  id: 1
+  author: root
+  source_branch: feature/login
+  sha: 7ab26938fe459bc7773d253b754897ea53d2d480
+  detailed_merge_status: mergeable
+  has_conflicts: false
+  pipeline: {id: 2, status: pending}
+  approvals: {approved: false, approved_by: []}
+  user_notes_count: 4
+  created_at: 2026-10-21T21:04:22.826Z
+  updated_at: 2026-10-21T21:04:24.608Z
+  reference: gled-e2e/web!1
+  web_url: https://gitlab.example.com/gled-e2e/web/-/merge_requests/1
+---
+
+Implements the login page.
+
+- [ ] form
+- [ ] validation
+
+<!-- gled:discussions -->
+## Discussions
+
+<!-- gled:thread id=05a0aa49b339508621d0d36016558c1d666fe2e7 resolvable=true -->
+### [ ] root · 2026-10-21 21:04
+
+<!-- gled:note id=3 author=root -->
+Should this be async?
+
+<!-- gled:note id=4 author=root -->
+Good point, will change.
+
+<!-- gled:reply -->
+
+<!-- gled:thread id=58d03b4a409e6dae3cd63cfc5a0c21f49091dd52 resolvable=false -->
+### root · 2026-10-21 21:04
+
+<!-- gled:note id=5 author=root -->
+Looks good overall.
+
+<!-- gled:reply -->
+
+<!-- gled:thread id=cd8749dc169d46e4babf802694c7c08055dff1e2 resolvable=true -->
+### [x] root · 2026-10-21 21:04
+
+<!-- gled:note id=6 author=root -->
+Typo in the heading
+
+<!-- gled:reply -->
+
+<!-- gled:comments -->
+## New comment
+
+<!-- gled:new -->

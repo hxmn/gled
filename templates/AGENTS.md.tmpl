@@ -31,6 +31,7 @@ offers offline analysis.
 | `echo "$TOKEN" \| gled --no-input init DIR --url URL --token-stdin --project GROUP/PROJECT` | Create a project workspace (also `--search TEXT`, `--group PATH`, `--instance`) |
 | `gled --no-input init DIR --url URL --token-env VAR --group PATH [--include GLOB] [--exclude GLOB]` | Mirror a group recursively (children reuse the root's token) |
 | `gled --no-input pull [--only mrs,issues,ci] [--full]` | Fetch GitLab data into `.gled/gled.db` (incremental; exit 4 = some groups failed) |
+| `gled mr new TITLE --source BRANCH` / `gled issue new TITLE` | Scaffold a file in `mrs/new/` or `issues/new/` to create on push *(push: planned)* |
 | `gled doctor [--json]` | Diagnose connectivity, TLS, token, version and workspace problems |
 | `gled auth status [--url URL]` | Verify the token: user, scopes, expiry, GitLab version, read/write |
 | `echo "$TOKEN" \| gled auth login --url URL --token-stdin [--store db\|keyring\|hosts-file]` | Store a token (never type it into an interactive prompt from a script) |
@@ -40,6 +41,23 @@ offers offline analysis.
 
 Config values can also be overridden per run with `GLED_<KEY>` environment variables, e.g.
 `GLED_FETCH_PIPELINES_SINCE=30d`. `gled --json config list --all` lists every key with its source.
+
+## Editable files
+
+After a pull:
+- `mrs/active|closed/<iid>-<slug>.md` and `issues/open|closed/<iid>-<slug>.md`: YAML front matter,
+  then the description, then discussions.
+- `wiki/<slug>.md`
+- `labels.yaml` and `milestones.yaml`
+
+How to edit them:
+- **Front matter.** Edit only the top-level fields. `meta:` is read-only, and unknown keys are
+  errors.
+- **Discussions.** The text under `<!-- gled:reply -->` replies to a thread. Text under
+  `<!-- gled:new -->` is a new comment. `[ ]` → `[x]` resolves a thread. You can edit only your own
+  notes.
+- **Markers.** Never change the `<!-- gled:... -->` marker lines themselves.
+- **Spec.** The full format is in the gled repository's `docs/format.md`.
 
 ## Data available offline
 

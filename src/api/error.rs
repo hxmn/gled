@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(
             error_message(&json!({"message": {"title": ["can't be blank"], "labels": ["bad"]}}))
                 .unwrap(),
-            "labels bad; title can't be blank"
+            "title can't be blank; labels bad"
         );
         assert_eq!(
             error_message(
