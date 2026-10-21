@@ -30,6 +30,7 @@ offers offline analysis.
 | `gled completions <shell>` | Shell completion script |
 | `echo "$TOKEN" \| gled --no-input init DIR --url URL --token-stdin --project GROUP/PROJECT` | Create a project workspace (also `--search TEXT`, `--group PATH`, `--instance`) |
 | `gled --no-input init DIR --url URL --token-env VAR --group PATH [--include GLOB] [--exclude GLOB]` | Mirror a group recursively (children reuse the root's token) |
+| `gled --no-input pull [--only mrs,issues,ci] [--full]` | Fetch GitLab data into `.gled/gled.db` (incremental; exit 4 = some groups failed) |
 | `gled doctor [--json]` | Diagnose connectivity, TLS, token, version and workspace problems |
 | `gled auth status [--url URL]` | Verify the token: user, scopes, expiry, GitLab version, read/write |
 | `echo "$TOKEN" \| gled auth login --url URL --token-stdin [--store db\|keyring\|hosts-file]` | Store a token (never type it into an interactive prompt from a script) |
@@ -39,6 +40,19 @@ offers offline analysis.
 
 Config values can also be overridden per run with `GLED_<KEY>` environment variables, e.g.
 `GLED_FETCH_PIPELINES_SINCE=30d`. `gled --json config list --all` lists every key with its source.
+
+## Data available offline
+
+After `gled pull`, the SQLite database at `.gled/gled.db` holds:
+- users, members, labels and milestones
+- merge requests and issues, with their discussions, notes and approvals
+- the wiki
+- branches, tags and releases
+- pipelines, jobs and artifact metadata
+- environments, deployments, CI variables (keys only by default) and packages
+
+Each table has a `raw` column with the full API object. You can open the database read-only with
+`sqlite3 -readonly .gled/gled.db`. `.gled/logs/last-pull.json` describes the last pull.
 
 ## Workspace layout
 
@@ -50,7 +64,7 @@ Global options: `-C <dir>` (run as if in `<dir>`), `--json`, `-v`/`-vv`, `-q`, `
 
 ## Planned workflow
 
-`gled init` (available) → `gled pull` *(planned)* → edit files under `mrs/`, `issues/`, `wiki/` → `gled status` /
+`gled init` → `gled pull` (both available) → → edit files under `mrs/`, `issues/`, `wiki/` → `gled status` /
 `gled diff` → `gled push --dry-run` → `gled push --yes` → `gled pull`.
 
 ## Testing gled's behavior

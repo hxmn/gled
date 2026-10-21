@@ -1,0 +1,134 @@
+[
+  {
+    "id": "823388b645ae15e5ff94c9e5c567951961bbbdf0",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "requested review from @root",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:24.915Z",
+        "id": 10,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 4,
+        "noteable_iid": 4,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:24.917Z"
+      }
+    ],
+    "resolvable": false
+  },
+  {
+    "id": "dd06ac6e47fcd1bc441f7fb6165f1fc49c8b134b",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "assigned to @root",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:26.242Z",
+        "id": 12,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 4,
+        "noteable_iid": 4,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:26.267Z"
+      }
+    ],
+    "resolvable": false
+  },
+  {
+    "id": "f21b11c9f0e6b5144ed6f9bc090cce472316ef95",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "restored source branch `feature/readme`",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:27.527Z",
+        "id": 14,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 4,
+        "noteable_iid": 4,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:27.532Z"
+      }
+    ],
+    "resolvable": false
+  },
+  {
+    "id": "141784fbd8bdcd397f4df6c6d86cd96ef5b640b6",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "mentioned in commit 0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:29.384Z",
+        "id": 15,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 4,
+        "noteable_iid": 4,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:29.394Z"
+      }
+    ],
+    "resolvable": false
+  }
+]

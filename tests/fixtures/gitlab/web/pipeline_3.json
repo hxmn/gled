@@ -1,0 +1,42 @@
+{
+  "archived": false,
+  "before_sha": "0000000000000000000000000000000000000000",
+  "committed_at": null,
+  "coverage": null,
+  "created_at": "2026-10-21T21:04:26.496Z",
+  "detailed_status": {
+    "details_path": "/gled-e2e/web/-/pipelines/3",
+    "favicon": "/assets/ci_favicons/favicon_status_pending-5bdf338420e5221ca24353b6bff1c9367189588750632e9a871b7af09ff6a2ae.png",
+    "group": "pending",
+    "has_details": false,
+    "icon": "status_pending",
+    "illustration": null,
+    "label": "pending",
+    "text": "Pending",
+    "tooltip": "pending"
+  },
+  "duration": null,
+  "finished_at": null,
+  "id": 3,
+  "iid": 3,
+  "name": null,
+  "project_id": 1,
+  "queued_duration": null,
+  "ref": "feature/draft",
+  "sha": "1f50d5e8bd61f347b1e28262d7d5bd12d14daed9",
+  "source": "push",
+  "started_at": null,
+  "status": "pending",
+  "tag": false,
+  "updated_at": "2026-10-21T21:04:27.685Z",
+  "user": {
+    "id": 1,
+    "locked": false,
+    "name": "Administrator",
+    "state": "active",
+    "username": "root",
+    "web_url": "https://gitlab.example.com/root"
+  },
+  "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/3",
+  "yaml_errors": null
+}

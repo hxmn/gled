@@ -13,6 +13,7 @@ pub mod version;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::header::{self, HeaderMap, HeaderValue};
@@ -195,6 +196,7 @@ impl ApiResponse {
 }
 
 struct Inner {
+    requests: AtomicU64,
     http: reqwest::Client,
     base: Url,
     api: Url,
@@ -255,6 +257,7 @@ impl Client {
         })?;
         Ok(Self {
             inner: Arc::new(Inner {
+                requests: AtomicU64::new(0),
                 http,
                 base,
                 api,
@@ -262,6 +265,11 @@ impl Client {
                 retry: opts.retry,
             }),
         })
+    }
+
+    /// HTTP requests sent so far by this client and its clones (retries included).
+    pub fn request_count(&self) -> u64 {
+        self.inner.requests.load(Ordering::Relaxed)
     }
 
     /// The normalized GitLab web URL.
@@ -315,6 +323,7 @@ impl Client {
                     .await
                     .expect("semaphore is never closed");
                 let started = Instant::now();
+                self.inner.requests.fetch_add(1, Ordering::Relaxed);
                 let mut rb = self.inner.http.request(method.clone(), url.clone());
                 if let Some(body) = &req.body {
                     rb = rb.json(body);
@@ -408,6 +417,83 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Stream a GET response body into `dest` (created with parent dirs). Fails without writing
+    /// anything if the server reports a size above `max_bytes`; returns the bytes written.
+    pub async fn download(
+        &self,
+        req: &Request,
+        dest: &std::path::Path,
+        max_bytes: u64,
+    ) -> Result<u64> {
+        let url = self.url_for(req)?;
+        let method = req.method.clone();
+        let err = |e| ApiError::transport(method.as_str(), url.as_str(), e);
+        let io = |e: std::io::Error| ApiError::Decode {
+            method: "GET".into(),
+            url: url.to_string(),
+            message: format!("cannot write {}: {e}", dest.display()),
+        };
+        let _permit = self
+            .inner
+            .sem
+            .acquire()
+            .await
+            .expect("semaphore is never closed");
+        self.inner.requests.fetch_add(1, Ordering::Relaxed);
+        let mut resp = self
+            .inner
+            .http
+            .get(url.clone())
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .map_err(err)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(ApiError::from_response(
+                "GET",
+                url.as_str(),
+                status,
+                &Value::Null,
+                None,
+            ));
+        }
+        if resp.content_length().is_some_and(|n| n > max_bytes) {
+            return Err(ApiError::Decode {
+                method: "GET".into(),
+                url: url.to_string(),
+                message: format!("larger than the {max_bytes} byte limit"),
+            });
+        }
+        if let Some(dir) = dest.parent() {
+            tokio::fs::create_dir_all(dir).await.map_err(io)?;
+        }
+        let tmp = dest.with_extension("part");
+        let mut file = tokio::fs::File::create(&tmp).await.map_err(io)?;
+        let mut written = 0u64;
+        while let Some(chunk) = resp.chunk().await.map_err(err)? {
+            written += chunk.len() as u64;
+            if written > max_bytes {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(ApiError::Decode {
+                    method: "GET".into(),
+                    url: url.to_string(),
+                    message: format!("larger than the {max_bytes} byte limit"),
+                });
+            }
+            tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+                .await
+                .map_err(io)?;
+        }
+        tokio::io::AsyncWriteExt::flush(&mut file)
+            .await
+            .map_err(io)?;
+        drop(file);
+        tokio::fs::rename(&tmp, dest).await.map_err(io)?;
+        Ok(written)
     }
 
     /// GET and deserialize.

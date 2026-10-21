@@ -247,9 +247,11 @@ owner only.
 
 **Deletions.** There is no tombstone feed, so reconcile by listing ids (MRs: `view=simple`).
 
-**Open check (e2e):** does a new note bump the parent's `updated_at`? The docs don't say.
-- Fallback: compare `user_notes_count`.
-- Record the answer here once verified.
+**Verified on GitLab CE 18.11.13 (e2e):** adding, editing or deleting a note and resolving a
+thread do **not** change the parent MR's or issue's `updated_at`. `user_notes_count` changes only on
+add and delete. gled therefore refetches discussions when the parent changed, when
+`GET /projects/:id/events?action=commented&after=YYYY-MM-DD` lists a comment on it (the events carry
+`note.noteable_type` and `noteable_iid`), and always for open items (ADR-0015).
 
 **Writes.** There is no `If-Match`.
 - Before writing: re-GET and compare `updated_at` and a content hash.

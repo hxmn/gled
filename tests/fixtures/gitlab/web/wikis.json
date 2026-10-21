@@ -1,0 +1,20 @@
+[
+  {
+    "content": "Run `make`.",
+    "encoding": "UTF-8",
+    "format": "markdown",
+    "front_matter": {},
+    "slug": "docs/setup",
+    "title": "setup",
+    "wiki_page_meta_id": 2
+  },
+  {
+    "content": "# Welcome\n\nProject wiki.",
+    "encoding": "UTF-8",
+    "format": "markdown",
+    "front_matter": {},
+    "slug": "home",
+    "title": "home",
+    "wiki_page_meta_id": 1
+  }
+]

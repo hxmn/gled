@@ -119,6 +119,7 @@ fn init_group_and_project() {
     let v = run(&[
         "--json",
         "init",
+        "--no-pull",
         "grp",
         "--url",
         &url,
@@ -142,6 +143,7 @@ fn init_group_and_project() {
     let v = run(&[
         "--json",
         "init",
+        "--no-pull",
         "single",
         "--url",
         &url,
@@ -161,5 +163,121 @@ fn init_group_and_project() {
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// Call the e2e GitLab API directly (seeding/mutations from tests).
+fn api(
+    url: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args([
+        "-sS",
+        "-X",
+        method,
+        "-H",
+        &format!("Authorization: Bearer {token}"),
+    ])
+    .args(["-H", "Content-Type: application/json"]);
+    if let Some(b) = body {
+        cmd.args(["--data", &b.to_string()]);
+    }
+    let out = cmd.arg(format!("{url}/api/v4/{path}")).output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null)
+}
+
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn init_with_pull_and_incremental_comment_detection() {
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let out = common::gled(&cfg)
+        .arg("-C")
+        .arg(tmp.path())
+        .args([
+            "--no-input",
+            "--json",
+            "init",
+            "grp",
+            "--url",
+            &url,
+            "--token-stdin",
+            "--group",
+            "gled-e2e",
+        ])
+        .write_stdin(format!("{token}\n"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["pull"]["projects"].as_array().unwrap().len(), 2);
+
+    let db = tmp.path().join("grp/web/.gled/gled.db");
+    let count = |sql: &str| -> i64 {
+        let s = gled::store::Store::open(&db).unwrap();
+        s.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+    };
+    assert!(count("SELECT COUNT(*) FROM merge_requests") >= 4);
+    assert!(count("SELECT COUNT(*) FROM issues") >= 3);
+    assert!(count("SELECT COUNT(*) FROM wiki_pages") >= 2);
+    assert!(count("SELECT COUNT(*) FROM jobs") >= 2);
+    assert_eq!(count("SELECT COUNT(value) FROM ci_variables"), 0);
+
+    // A comment on the merged MR does not bump its updated_at (ADR-0015) but must still arrive.
+    let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
+        .as_i64()
+        .unwrap();
+    let merged = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/merge_requests?state=merged"),
+        None,
+    );
+    let iid = merged[0]["iid"].as_i64().unwrap();
+    let marker = format!("e2e late comment {}", std::process::id());
+    let note = api(
+        &url,
+        &token,
+        "POST",
+        &format!("projects/{pid}/merge_requests/{iid}/notes"),
+        Some(serde_json::json!({"body": marker})),
+    );
+    assert!(note["id"].is_i64(), "{note}");
+    let out = common::gled(&cfg)
+        .arg("-C")
+        .arg(tmp.path().join("grp/web"))
+        .args(["--json", "pull"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let s = gled::store::Store::open(&db).unwrap();
+    let found: i64 = s
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM notes WHERE body = ?1",
+            [&marker],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        found, 1,
+        "comment on a merged MR was not picked up by the incremental pull"
     );
 }

@@ -1,0 +1,111 @@
+[
+  {
+    "can_push": true,
+    "commit": {
+      "author_name": "Administrator",
+      "authored_date": "2026-10-21T21:04:23.000+00:00",
+      "committed_date": "2026-10-21T21:04:23.000+00:00",
+      "committer_name": "Administrator",
+      "created_at": "2026-10-21T21:04:23.000+00:00",
+      "extended_trailers": {},
+      "id": "1f50d5e8bd61f347b1e28262d7d5bd12d14daed9",
+      "message": "WIP",
+      "parent_ids": [
+        "c5a632b60047e92dcd5849f61c5873cbac4928cb"
+      ],
+      "short_id": "1f50d5e8",
+      "title": "WIP",
+      "trailers": {},
+      "web_url": "https://gitlab.example.com/gled-e2e/web/-/commit/1f50d5e8bd61f347b1e28262d7d5bd12d14daed9"
+    },
+    "default": false,
+    "developers_can_merge": false,
+    "developers_can_push": false,
+    "merged": false,
+    "name": "feature/draft",
+    "protected": false,
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/tree/feature/draft"
+  },
+  {
+    "can_push": true,
+    "commit": {
+      "author_name": "Administrator",
+      "authored_date": "2026-10-21T21:04:22.000+00:00",
+      "committed_date": "2026-10-21T21:04:22.000+00:00",
+      "committer_name": "Administrator",
+      "created_at": "2026-10-21T21:04:22.000+00:00",
+      "extended_trailers": {},
+      "id": "7ab26938fe459bc7773d253b754897ea53d2d480",
+      "message": "Add login page",
+      "parent_ids": [
+        "c5a632b60047e92dcd5849f61c5873cbac4928cb"
+      ],
+      "short_id": "7ab26938",
+      "title": "Add login page",
+      "trailers": {},
+      "web_url": "https://gitlab.example.com/gled-e2e/web/-/commit/7ab26938fe459bc7773d253b754897ea53d2d480"
+    },
+    "default": false,
+    "developers_can_merge": false,
+    "developers_can_push": false,
+    "merged": false,
+    "name": "feature/login",
+    "protected": false,
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/tree/feature/login"
+  },
+  {
+    "can_push": true,
+    "commit": {
+      "author_name": "Administrator",
+      "authored_date": "2026-10-21T21:04:24.000+00:00",
+      "committed_date": "2026-10-21T21:04:24.000+00:00",
+      "committer_name": "Administrator",
+      "created_at": "2026-10-21T21:04:24.000+00:00",
+      "extended_trailers": {},
+      "id": "d43fe0a3bf5f0a086f719db48b59d0eca331e859",
+      "message": "Old idea",
+      "parent_ids": [
+        "c5a632b60047e92dcd5849f61c5873cbac4928cb"
+      ],
+      "short_id": "d43fe0a3",
+      "title": "Old idea",
+      "trailers": {},
+      "web_url": "https://gitlab.example.com/gled-e2e/web/-/commit/d43fe0a3bf5f0a086f719db48b59d0eca331e859"
+    },
+    "default": false,
+    "developers_can_merge": false,
+    "developers_can_push": false,
+    "merged": false,
+    "name": "feature/old",
+    "protected": false,
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/tree/feature/old"
+  },
+  {
+    "can_push": true,
+    "commit": {
+      "author_name": "Administrator",
+      "authored_date": "2026-10-21T21:04:29.000+00:00",
+      "committed_date": "2026-10-21T21:04:29.000+00:00",
+      "committer_name": "Administrator",
+      "created_at": "2026-10-21T21:04:29.000+00:00",
+      "extended_trailers": {},
+      "id": "0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d",
+      "message": "Merge branch 'feature/readme' into 'main'\n\nAdd notes file\n\nSee merge request gled-e2e/web!4",
+      "parent_ids": [
+        "c5a632b60047e92dcd5849f61c5873cbac4928cb",
+        "74e1a74e46b14bd1d3d5aa20e9c9065d6ed410b5"
+      ],
+      "short_id": "0b37adf1",
+      "title": "Merge branch 'feature/readme' into 'main'",
+      "trailers": {},
+      "web_url": "https://gitlab.example.com/gled-e2e/web/-/commit/0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d"
+    },
+    "default": true,
+    "developers_can_merge": false,
+    "developers_can_push": false,
+    "merged": false,
+    "name": "main",
+    "protected": true,
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/tree/main"
+  }
+]

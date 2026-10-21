@@ -1,0 +1,101 @@
+[
+  {
+    "id": "5de2c3337d59ed7e5f987a65bce8298e0e65b2f1",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "requested review from @root",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:23.988Z",
+        "id": 7,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 2,
+        "noteable_iid": 2,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:23.990Z"
+      }
+    ],
+    "resolvable": false
+  },
+  {
+    "id": "a301f25d838f61e5b2a545bef9ca86642f190d03",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "assigned to @root",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:24.706Z",
+        "id": 9,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 2,
+        "noteable_iid": 2,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:24.715Z"
+      }
+    ],
+    "resolvable": false
+  },
+  {
+    "id": "edd6253e40f7f0c376de0fffb3ee32b4051f6518",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "restored source branch `feature/draft`",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:26.616Z",
+        "id": 13,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 2,
+        "noteable_iid": 2,
+        "noteable_type": "MergeRequest",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:26.634Z"
+      }
+    ],
+    "resolvable": false
+  }
+]

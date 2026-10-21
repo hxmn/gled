@@ -4,6 +4,7 @@ mod auth;
 mod config;
 mod doctor;
 mod init;
+mod pull;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -86,6 +87,8 @@ impl GlobalArgs {
 pub enum Command {
     /// Bind this directory to a GitLab project, group or instance
     Init(init::InitArgs),
+    /// Fetch GitLab data into the workspace (incremental after the first run)
+    Pull(pull::PullArgs),
     /// Diagnose connectivity, TLS, token and workspace problems
     Doctor(doctor::DoctorArgs),
     /// Manage and verify the GitLab token
@@ -188,6 +191,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
 
     match cli.command {
         Some(Command::Init(args)) => init::run(&ctx, args),
+        Some(Command::Pull(args)) => pull::run(&ctx, args),
         Some(Command::Doctor(args)) => doctor::run(&ctx, args),
         Some(Command::Auth(cmd)) => auth::run(&ctx, cmd),
         Some(Command::Config(cmd)) => config::run(&ctx, cmd),

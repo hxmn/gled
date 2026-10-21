@@ -1,0 +1,42 @@
+{
+  "archived": false,
+  "before_sha": "7c1ba7d27e81717c0d2435efef7f9d5e48bbc8e2",
+  "committed_at": null,
+  "coverage": null,
+  "created_at": "2026-10-21T21:04:23.196Z",
+  "detailed_status": {
+    "details_path": "/gled-e2e/web/-/pipelines/1",
+    "favicon": "/assets/ci_favicons/favicon_status_canceled-ca35321a6cda9943ebdf6631c8057ffd54064f3ba20cfe0ebc4b0b992041c430.png",
+    "group": "canceled",
+    "has_details": false,
+    "icon": "status_canceled",
+    "illustration": null,
+    "label": "canceled",
+    "text": "Canceled",
+    "tooltip": "canceled"
+  },
+  "duration": null,
+  "finished_at": "2026-10-21T21:04:30.255Z",
+  "id": 1,
+  "iid": 1,
+  "name": null,
+  "project_id": 1,
+  "queued_duration": 7,
+  "ref": "main",
+  "sha": "c5a632b60047e92dcd5849f61c5873cbac4928cb",
+  "source": "push",
+  "started_at": null,
+  "status": "canceled",
+  "tag": false,
+  "updated_at": "2026-10-21T21:04:30.256Z",
+  "user": {
+    "id": 1,
+    "locked": false,
+    "name": "Administrator",
+    "state": "active",
+    "username": "root",
+    "web_url": "https://gitlab.example.com/root"
+  },
+  "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/1",
+  "yaml_errors": null
+}

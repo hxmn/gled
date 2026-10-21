@@ -1,0 +1,50 @@
+[
+  {
+    "archived": false,
+    "color": "#44AD8E",
+    "description": null,
+    "description_html": "",
+    "id": 2,
+    "is_project_label": true,
+    "name": "backend",
+    "priority": null,
+    "subscribed": false,
+    "text_color": "#FFFFFF"
+  },
+  {
+    "archived": false,
+    "color": "#FF0000",
+    "description": null,
+    "description_html": "",
+    "id": 4,
+    "is_project_label": true,
+    "name": "bug",
+    "priority": null,
+    "subscribed": false,
+    "text_color": "#FFFFFF"
+  },
+  {
+    "archived": false,
+    "color": "#428BCA",
+    "description": null,
+    "description_html": "",
+    "id": 1,
+    "is_project_label": true,
+    "name": "frontend",
+    "priority": null,
+    "subscribed": false,
+    "text_color": "#FFFFFF"
+  },
+  {
+    "archived": false,
+    "color": "#D9534F",
+    "description": null,
+    "description_html": "",
+    "id": 3,
+    "is_project_label": true,
+    "name": "priority::high",
+    "priority": null,
+    "subscribed": false,
+    "text_color": "#FFFFFF"
+  }
+]

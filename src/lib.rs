@@ -15,5 +15,6 @@ pub mod output;
 pub mod secret;
 pub mod session;
 pub mod store;
+pub mod sync;
 pub mod ui;
 pub mod workspace;

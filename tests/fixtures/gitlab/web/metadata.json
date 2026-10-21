@@ -1,0 +1,11 @@
+{
+  "enterprise": false,
+  "kas": {
+    "enabled": false,
+    "externalK8sProxyUrl": null,
+    "externalUrl": null,
+    "version": null
+  },
+  "revision": "88b58ca2ef2",
+  "version": "18.11.13"
+}

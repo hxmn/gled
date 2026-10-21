@@ -1,0 +1,13 @@
+[
+  {
+    "access_level": 50,
+    "created_at": "2026-10-21T20:59:36.911Z",
+    "expires_at": null,
+    "id": 1,
+    "locked": false,
+    "name": "Administrator",
+    "state": "active",
+    "username": "root",
+    "web_url": "https://gitlab.example.com/root"
+  }
+]

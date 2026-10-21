@@ -1,0 +1,12 @@
+[
+  {
+    "created_at": "2026-10-21T21:04:31.162Z",
+    "file_md5": null,
+    "file_name": "tool.txt",
+    "file_sha1": null,
+    "file_sha256": "f060c9a37db3d0ab6bdcf2f5cd9961f699e294bc8003a8ca7053ad1ba4ac0884",
+    "id": 2,
+    "package_id": 2,
+    "size": 23
+  }
+]

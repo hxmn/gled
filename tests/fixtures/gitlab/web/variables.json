@@ -1,0 +1,24 @@
+[
+  {
+    "description": null,
+    "environment_scope": "*",
+    "hidden": false,
+    "key": "DEPLOY_TOKEN",
+    "masked": true,
+    "protected": false,
+    "raw": false,
+    "value": "s3cr3t-value-123",
+    "variable_type": "env_var"
+  },
+  {
+    "description": null,
+    "environment_scope": "*",
+    "hidden": false,
+    "key": "APP_ENV",
+    "masked": false,
+    "protected": false,
+    "raw": false,
+    "value": "staging",
+    "variable_type": "env_var"
+  }
+]

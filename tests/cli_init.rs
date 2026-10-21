@@ -115,6 +115,7 @@ async fn init_project_by_path() {
     t.gled()
         .args([
             "init",
+            "--no-pull",
             "api",
             "--url",
             &s.uri(),
@@ -149,6 +150,7 @@ async fn init_project_by_path() {
     t.gled()
         .args([
             "init",
+            "--no-pull",
             "api",
             "--url",
             &s.uri(),
@@ -177,6 +179,7 @@ async fn init_by_search() {
     t.gled()
         .args([
             "init",
+            "--no-pull",
             "one",
             "--url",
             &s.uri(),
@@ -192,6 +195,7 @@ async fn init_by_search() {
     t.gled()
         .args([
             "init",
+            "--no-pull",
             "two",
             "--url",
             &s.uri(),
@@ -217,6 +221,7 @@ async fn init_group_recursive_with_filters_and_nested_init() {
         .args([
             "--json",
             "init",
+            "--no-pull",
             "acme",
             "--url",
             &s.uri(),
@@ -266,7 +271,7 @@ async fn init_group_recursive_with_filters_and_nested_init() {
     t.gled()
         .arg("-C")
         .arg(t.p("acme"))
-        .args(["init", "other", "--project", "acme/other"])
+        .args(["init", "--no-pull", "other", "--project", "acme/other"])
         .assert()
         .success()
         .stdout(predicate::str::contains("token: inherit"));
@@ -275,7 +280,7 @@ async fn init_group_recursive_with_filters_and_nested_init() {
     t.gled()
         .arg("-C")
         .arg(t.p("acme/api"))
-        .args(["init", "x", "--project", "acme/other"])
+        .args(["init", "--no-pull", "x", "--project", "acme/other"])
         .assert()
         .code(2)
         .stderr(predicate::str::contains("inside the project workspace"));
@@ -288,6 +293,7 @@ async fn init_instance_mirrors_full_paths() {
     t.gled()
         .args([
             "init",
+            "--no-pull",
             "inst",
             "--url",
             &s.uri(),
@@ -305,7 +311,7 @@ async fn init_instance_mirrors_full_paths() {
 fn init_without_inputs_names_the_flags() {
     let t = T::new();
     t.gled()
-        .args(["init", "x"])
+        .args(["init", "--no-pull", "x"])
         .assert()
         .code(2)
         .stderr(predicate::str::contains("--url"));

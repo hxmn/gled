@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 mod credentials;
+pub mod data;
 mod entities;
 
 pub use credentials::CredRow;
@@ -15,6 +16,7 @@ use rusqlite_migration::{M, MigrationDefinitionError, Migrations};
 const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_core.sql")),
     M::up(include_str!("migrations/0002_entities_index.sql")),
+    M::up(include_str!("migrations/0003_project_data.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -44,10 +44,18 @@ echo "$TOKEN" | gled --no-input init api --url https://gitlab.example.com \
 gled doctor                                  # diagnose connectivity, TLS, token problems
 ```
 
+Fetch data (incremental after the first run):
+
+```sh
+gled pull                       # everything: MRs, issues, discussions, wiki, CI, packages, ...
+gled pull --only mrs,issues     # just some resource groups
+gled pull --full                # refetch everything and detect deletions
+```
+
 Planned core workflow (see the roadmap):
 
 ```sh
-gled init            # log in, choose a project (or a group or the instance)
+gled init            # log in, choose a project (or a group or the instance), pull
 gled status          # local edits vs the server
 gled push            # send edits to GitLab (shows a plan and asks first)
 gled pull            # fetch remote changes and merge them with your local edits

@@ -20,6 +20,7 @@ ADR that supersedes the old one and set the old one's status to `Superseded by A
 | [0012](0012-platforms-distribution-license.md) | Platforms, distribution and license | Accepted |
 | [0013](0013-dependency-policy.md) | Dependency selection and policy | Accepted |
 | [0014](0014-bearer-token-header.md) | Send the token as `Authorization: Bearer` (amends 0005) | Accepted |
+| [0015](0015-discussion-sync.md) | How discussions are kept in sync (refines 0008) | Accepted |
 
 ## Template
 

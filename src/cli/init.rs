@@ -175,8 +175,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                 children: vec![],
                 skipped: vec![],
             };
-            print_report(ctx, &report, args.no_pull)?;
-            Ok(Exit::Ok)
+            finish(ctx, &report, args.no_pull, Exit::Ok)
         }
         entity => {
             let filters = Filters::new(&args.include, &args.exclude, args.include_archived)
@@ -223,6 +222,14 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
             }
             let ws = init::create_root(&dir, &target, &entity, backend, &token)?;
             record_verification(&ws, &target, &v)?;
+            let filters = crate::sync::root::InitFilters {
+                include: args.include.clone(),
+                exclude: args.exclude.clone(),
+                include_archived: args.include_archived,
+                all_visible: args.all_visible,
+            };
+            ws.store()?
+                .meta_set("init_filters", &serde_json::to_string(&filters)?)?;
             let children = init::create_children(&ws, &target, &planned);
             let failed = children
                 .iter()
@@ -237,8 +244,12 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                 children,
                 skipped: planned.skipped,
             };
-            print_report(ctx, &report, args.no_pull)?;
-            Ok(if failed { Exit::Partial } else { Exit::Ok })
+            finish(
+                ctx,
+                &report,
+                args.no_pull,
+                if failed { Exit::Partial } else { Exit::Ok },
+            )
         }
     }
 }
@@ -506,11 +517,40 @@ fn record_verification(
     Ok(())
 }
 
-fn print_report(ctx: &Ctx, r: &Report, no_pull: bool) -> Result<()> {
-    if ctx.out.json {
-        ctx.out.json(r)?;
-        return Ok(());
+/// Print the init report, then pull unless `--no-pull` (combining exit codes).
+fn finish(ctx: &Ctx, r: &Report, no_pull: bool, exit: Exit) -> Result<Exit> {
+    if no_pull {
+        if ctx.out.json {
+            ctx.out.json(r)?;
+        } else {
+            ctx.out.text(&report_text(r, true))?;
+        }
+        return Ok(exit);
     }
+    if !ctx.out.json {
+        ctx.out.text(&report_text(r, false))?;
+    }
+    let pulled = super::pull::pull_dir(ctx, &r.root, &super::pull::PullArgs::default());
+    let pulled = match pulled {
+        Ok(p) => p,
+        Err(e) => {
+            if ctx.out.json {
+                ctx.out
+                    .json(&serde_json::json!({"init": r, "pull": {"error": format!("{e:#}")}}))?;
+            }
+            return Err(e.context("the workspace was created, but the first pull failed; fix the problem and run `gled pull`"));
+        }
+    };
+    if ctx.out.json {
+        ctx.out
+            .json(&serde_json::json!({"init": r, "pull": pulled.json}))?;
+    } else {
+        ctx.out.text(&pulled.text)?;
+    }
+    Ok(if exit != Exit::Ok { exit } else { pulled.exit })
+}
+
+fn report_text(r: &Report, no_pull: bool) -> String {
     let mut lines = Vec::new();
     let entity = r.entity.as_deref().unwrap_or("");
     match r.kind {
@@ -550,11 +590,10 @@ fn print_report(ctx: &Ctx, r: &Report, no_pull: bool) -> Result<()> {
         "  GitLab: {} as {} (token: {})",
         r.url, r.user, r.store
     ));
-    if !no_pull {
+    if no_pull {
         lines.push(
             "Next: run `gled pull` to fetch merge requests, issues, wiki and CI data.".into(),
         );
     }
-    ctx.out.text(&lines.join("\n"))?;
-    Ok(())
+    lines.join("\n")
 }

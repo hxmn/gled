@@ -1,0 +1,93 @@
+[
+  {
+    "created_at": "2026-10-21T21:04:23.590Z",
+    "id": 2,
+    "iid": 2,
+    "name": null,
+    "project_id": 1,
+    "ref": "feature/login",
+    "sha": "7ab26938fe459bc7773d253b754897ea53d2d480",
+    "source": "push",
+    "status": "pending",
+    "updated_at": "2026-10-21T21:04:24.690Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/2"
+  },
+  {
+    "created_at": "2026-10-21T21:04:26.496Z",
+    "id": 3,
+    "iid": 3,
+    "name": null,
+    "project_id": 1,
+    "ref": "feature/draft",
+    "sha": "1f50d5e8bd61f347b1e28262d7d5bd12d14daed9",
+    "source": "push",
+    "status": "pending",
+    "updated_at": "2026-10-21T21:04:27.685Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/3"
+  },
+  {
+    "created_at": "2026-10-21T21:04:27.228Z",
+    "id": 4,
+    "iid": 4,
+    "name": null,
+    "project_id": 1,
+    "ref": "feature/old",
+    "sha": "d43fe0a3bf5f0a086f719db48b59d0eca331e859",
+    "source": "push",
+    "status": "pending",
+    "updated_at": "2026-10-21T21:04:27.986Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/4"
+  },
+  {
+    "created_at": "2026-10-21T21:04:27.628Z",
+    "id": 5,
+    "iid": 5,
+    "name": null,
+    "project_id": 1,
+    "ref": "feature/readme",
+    "sha": "74e1a74e46b14bd1d3d5aa20e9c9065d6ed410b5",
+    "source": "push",
+    "status": "pending",
+    "updated_at": "2026-10-21T21:04:28.354Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/5"
+  },
+  {
+    "created_at": "2026-10-21T21:04:29.587Z",
+    "id": 6,
+    "iid": 6,
+    "name": null,
+    "project_id": 1,
+    "ref": "main",
+    "sha": "0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d",
+    "source": "push",
+    "status": "pending",
+    "updated_at": "2026-10-21T21:04:30.196Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/6"
+  },
+  {
+    "created_at": "2026-10-21T21:04:23.196Z",
+    "id": 1,
+    "iid": 1,
+    "name": null,
+    "project_id": 1,
+    "ref": "main",
+    "sha": "c5a632b60047e92dcd5849f61c5873cbac4928cb",
+    "source": "push",
+    "status": "canceled",
+    "updated_at": "2026-10-21T21:04:30.256Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/1"
+  },
+  {
+    "created_at": "2026-10-21T21:04:30.975Z",
+    "id": 7,
+    "iid": 7,
+    "name": null,
+    "project_id": 1,
+    "ref": "v0.1.0",
+    "sha": "0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d",
+    "source": "push",
+    "status": "pending",
+    "updated_at": "2026-10-21T21:04:31.206Z",
+    "web_url": "https://gitlab.example.com/gled-e2e/web/-/pipelines/7"
+  }
+]

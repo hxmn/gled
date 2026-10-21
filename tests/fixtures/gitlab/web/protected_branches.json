@@ -1,0 +1,22 @@
+[
+  {
+    "allow_force_push": false,
+    "id": 1,
+    "merge_access_levels": [
+      {
+        "access_level": 40,
+        "access_level_description": "Maintainers",
+        "id": 1
+      }
+    ],
+    "name": "main",
+    "push_access_levels": [
+      {
+        "access_level": 40,
+        "access_level_description": "Maintainers",
+        "deploy_key_id": null,
+        "id": 1
+      }
+    ]
+  }
+]

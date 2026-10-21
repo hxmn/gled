@@ -1,0 +1,31 @@
+[
+  {
+    "commit": {
+      "author_name": "Administrator",
+      "authored_date": "2026-10-21T21:04:29.000+00:00",
+      "committed_date": "2026-10-21T21:04:29.000+00:00",
+      "committer_name": "Administrator",
+      "created_at": "2026-10-21T21:04:29.000+00:00",
+      "extended_trailers": {},
+      "id": "0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d",
+      "message": "Merge branch 'feature/readme' into 'main'\n\nAdd notes file\n\nSee merge request gled-e2e/web!4",
+      "parent_ids": [
+        "c5a632b60047e92dcd5849f61c5873cbac4928cb",
+        "74e1a74e46b14bd1d3d5aa20e9c9065d6ed410b5"
+      ],
+      "short_id": "0b37adf1",
+      "title": "Merge branch 'feature/readme' into 'main'",
+      "trailers": {},
+      "web_url": "https://gitlab.example.com/gled-e2e/web/-/commit/0b37adf12d1c8ff23a3ae6f8c07ff2c51113f04d"
+    },
+    "created_at": "2026-10-21T21:04:30.000Z",
+    "message": "First tag",
+    "name": "v0.1.0",
+    "protected": false,
+    "release": {
+      "description": "Initial release",
+      "tag_name": "v0.1.0"
+    },
+    "target": "d9546b60002a7f7687880399127f32eaf28f5cd7"
+  }
+]

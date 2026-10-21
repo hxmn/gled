@@ -6,6 +6,36 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-10-21
+
+### Added
+
+- `gled pull [--full] [--only GROUPS] [--jobs N]` fills the workspace database with project
+  data:
+  - members and users
+  - labels, milestones, branches, tags, protected refs and releases
+  - wiki pages
+  - MRs and issues with every discussion and note, plus MR approvals
+  - pipelines (including child pipelines), jobs, trigger jobs and artifact metadata
+  - environments, deployments, pipeline schedules, CI/CD variables and packages
+- Incremental pulls after the first one:
+  - Only changed items are refetched.
+  - Discussions are refreshed for open items, changed items, and items with new comments (taken
+    from project events). GitLab does not mark an MR or issue as updated when someone comments.
+  - Deletions on the server are detected periodically (`sync.reconcile_every`) or with `--full`.
+- CI history is limited to `fetch.pipelines.since` (default 90 days, `all` for everything).
+- CI/CD variable values are not stored unless `fetch.ci_variable_values=true`.
+- `fetch.artifacts=true` / `fetch.packages=true` download artifact archives and generic package
+  files into `.gled/blobs/`, up to `fetch.max_blob_size`.
+- Group and instance roots:
+  - The root pulls its own group labels, milestones, members and epics (where licensed).
+  - Projects that appeared since `init` are initialized automatically.
+  - All child projects are pulled in parallel (`pull.jobs`).
+- `gled init` now pulls right away (skip with `--no-pull`).
+- A partial failure (some resource groups or projects failed) exits with code 4. The failed
+  groups are retried in full on the next pull.
+- Each pull writes a summary to `.gled/logs/last-pull.json`.
+
 ## [0.4.0] - 2026-10-21
 
 ### Added
@@ -73,7 +103,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hxmn/gled/releases/tag/v0.5.0
 [0.4.0]: https://github.com/hxmn/gled/releases/tag/v0.4.0
 [0.3.0]: https://github.com/hxmn/gled/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hxmn/gled/releases/tag/v0.2.0

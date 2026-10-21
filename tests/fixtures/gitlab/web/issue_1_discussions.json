@@ -1,0 +1,68 @@
+[
+  {
+    "id": "016882de77da0b2665cfefc51e616aa6adf5b4f6",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "assigned to @root",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:29.622Z",
+        "id": 16,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 1,
+        "noteable_iid": 1,
+        "noteable_type": "Issue",
+        "project_id": 1,
+        "resolvable": false,
+        "system": true,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:29.624Z"
+      }
+    ],
+    "resolvable": false
+  },
+  {
+    "id": "8834a92d758e809b962f3aeae1d1d2b8f0912426",
+    "individual_note": true,
+    "notes": [
+      {
+        "author": {
+          "id": 1,
+          "locked": false,
+          "name": "Administrator",
+          "state": "active",
+          "username": "root",
+          "web_url": "https://gitlab.example.com/root"
+        },
+        "body": "I can reproduce this.",
+        "commands_changes": {},
+        "confidential": false,
+        "created_at": "2026-10-21T21:04:29.750Z",
+        "id": 17,
+        "imported": false,
+        "imported_from": "none",
+        "internal": false,
+        "noteable_id": 1,
+        "noteable_iid": 1,
+        "noteable_type": "Issue",
+        "project_id": 1,
+        "resolvable": false,
+        "system": false,
+        "type": null,
+        "updated_at": "2026-10-21T21:04:29.750Z"
+      }
+    ],
+    "resolvable": false
+  }
+]
