@@ -16,6 +16,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0009](0009-m7-push.md) | M7: push | Done |
 | [0010](0010-m8-remove.md) | M8: remove stale artifacts and packages | Done |
 | [0011](0011-m9-analysis.md) | M9: analysis (sql, reports) | Done |
+| [0012](0012-m10-glab-commands.md) | M10: glab-like commands | Done |
 
 ## Template
 

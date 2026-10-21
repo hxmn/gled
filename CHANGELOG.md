@@ -6,6 +6,32 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-10-22
+
+### Added
+
+- Offline list and view commands, from the local database:
+  - `gled mr list [--state opened|closed|merged|all] [--author] [--reviewer] [--label]`
+    and `gled mr view IID`
+  - `gled issue list [--state] [--author] [--assignee] [--label]` and `gled issue view IID`
+  - `gled pipeline list [--ref] [--status]` and `gled pipeline view ID` (with jobs)
+- MR actions: `gled mr approve | unapprove | merge [--squash] [--remove-source-branch] [--auto] |
+  rebase | comment -m | close | reopen IID`.
+- Issue actions: `gled issue comment | close | reopen IID`.
+- CI actions: `gled ci run [--ref] [--var K=V]`, `gled ci retry ID [--job]`,
+  `gled ci cancel ID [--job]`.
+- `gled job log ID [--follow]` streams a job log, which is never stored.
+- Git integration via `repo.path` (`gled config set repo.path /path/to/checkout`):
+  - `gled mr create [--title] [--target] [--draft] [--push]` creates an MR from the current
+    branch.
+  - `gled mr checkout IID` checks out an MR's branch. It never resets an existing local branch;
+    fork MRs are fetched from `refs/merge-requests/IID/head`.
+  - `gled mr list` shows which MRs have a local branch.
+- Every action:
+  - asks first (`--yes` skips; exit code 3 without a terminal)
+  - is recorded in the `oplog`
+  - refreshes the affected item in the database and in its file, merging any local edits
+
 ## [0.10.0] - 2026-10-22
 
 ### Added
@@ -214,7 +240,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/hxmn/gled/releases/tag/v0.11.0
 [0.10.0]: https://github.com/hxmn/gled/releases/tag/v0.10.0
 [0.9.0]: https://github.com/hxmn/gled/releases/tag/v0.9.0
 [0.8.0]: https://github.com/hxmn/gled/releases/tag/v0.8.0

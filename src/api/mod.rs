@@ -496,6 +496,42 @@ impl Client {
         Ok(written)
     }
 
+    /// GET a plain-text body (e.g. a job log); invalid UTF-8 is replaced.
+    pub async fn get_text(&self, req: &Request) -> Result<String> {
+        let url = self.url_for(req)?;
+        let _permit = self
+            .inner
+            .sem
+            .acquire()
+            .await
+            .expect("semaphore is never closed");
+        self.inner.requests.fetch_add(1, Ordering::Relaxed);
+        let resp = self
+            .inner
+            .http
+            .get(url.clone())
+            .header(header::ACCEPT, "text/plain, */*")
+            .send()
+            .await
+            .map_err(|e| ApiError::transport("GET", url.as_str(), e))?;
+        let status = resp.status();
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| ApiError::transport("GET", url.as_str(), e))?;
+        if !status.is_success() {
+            let body = parse_body(&bytes).unwrap_or(Value::Null);
+            return Err(ApiError::from_response(
+                "GET",
+                url.as_str(),
+                status,
+                &body,
+                None,
+            ));
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     /// GET and deserialize.
     pub async fn get_json<T: DeserializeOwned>(&self, req: Request) -> Result<T> {
         let method = req.method.clone();

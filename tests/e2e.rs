@@ -644,3 +644,123 @@ fn remove_artifacts_and_packages() {
     ]);
     assert_eq!(code, Some(0), "{out}");
 }
+
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn actions_logs_and_git() {
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let run = |args: &[&str]| -> (Option<i32>, String) {
+        let out = common::gled(&cfg)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("--no-input")
+            .args(args)
+            .write_stdin(format!("{token}\n"))
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let (code, out) = run(&[
+        "init",
+        "web",
+        "--url",
+        &url,
+        "--token-stdin",
+        "--project",
+        "gled-e2e/web",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let w = tmp.path().join("web");
+    let w = w.to_str().unwrap();
+    let tag = format!("e2e-action-{}", std::process::id());
+
+    let _ = run(&["-C", w, "mr", "unapprove", "1", "--yes"]);
+    let (code, out) = run(&["-C", w, "mr", "approve", "1", "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+    let (code, out) = run(&["-C", w, "mr", "comment", "1", "-m", &tag, "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+    let (_, out) = run(&["-C", w, "--json", "mr", "view", "1"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["document"]["meta"]["approvals"]["approved"], true, "{v}");
+    assert!(
+        v["document"]["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["notes"][0]["body"] == tag.as_str())
+    );
+    let (code, out) = run(&["-C", w, "issue", "close", "1", "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+    let (code, out) = run(&["-C", w, "issue", "reopen", "1", "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+
+    // CI: run a pipeline and follow the build job's log to the end.
+    let (code, out) = run(&["-C", w, "--json", "ci", "run", "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+    let pipeline = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
+        .as_i64()
+        .unwrap();
+    let jobs = api(
+        &url,
+        &token,
+        "GET",
+        &format!("projects/{pid}/pipelines/{pipeline}/jobs"),
+        None,
+    );
+    let build = jobs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == "build")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (code, out) = run(&["-C", w, "job", "log", &build.to_string(), "--follow"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("Job succeeded"), "{out}");
+
+    // Git: check out MR 1 in a real clone.
+    let clone = tmp.path().join("clone");
+    let auth_url = url.replacen("http://", &format!("http://oauth2:{token}@"), 1);
+    let st = std::process::Command::new("git")
+        .args(["clone", "-q", &format!("{auth_url}/gled-e2e/web.git")])
+        .arg(&clone)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let (code, out) = run(&[
+        "-C",
+        w,
+        "config",
+        "set",
+        "repo.path",
+        clone.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let (code, out) = run(&["-C", w, "mr", "checkout", "1"]);
+    assert_eq!(code, Some(0), "{out}");
+    let head = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&clone)
+        .args(["branch", "--show-current"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&head.stdout).trim(),
+        "feature/login"
+    );
+}

@@ -38,6 +38,11 @@ offers offline analysis.
 | `gled --no-input remove artifacts --older-than 7d --yes` | Delete them (never without the human's request) |
 | `gled --json sql "SELECT ... FROM v_merge_requests"` | Read-only SQL; `gled sql --schema` lists the views (`v_merge_requests`, `v_mr_flow`, `v_issues`, `v_notes`, `v_pipelines`, `v_jobs`, `v_artifacts`, `v_packages`) |
 | `gled --json report mr-flow\|issues\|ci\|storage [--since 90d]` | Ready-made reports (review latency, CI health, flaky jobs, storage) |
+| `gled --json mr list [--state all]`, `gled --json mr view IID` | MRs from the local DB (also `issue list/view`, `pipeline list/view`) |
+| `gled mr approve\|merge\|rebase\|comment -m TEXT\|close\|reopen IID --yes` | MR actions (merge only on explicit request) |
+| `gled ci run [--ref R] [--var K=V] --yes`, `gled ci retry\|cancel ID [--job] --yes` | CI actions |
+| `gled job log ID [--follow]` | Print a job log (fetched live, never stored) |
+| `gled mr create [--push] --yes`, `gled mr checkout IID` | Git integration via `repo.path` |
 | `gled --json status [--offline] [--exit-code]` | Local changes (`M`/`A`/`D`/`C` conflict/`!` invalid) and remote changes not yet pulled; exit 1 = changes, 5 = conflicts/invalid with `--exit-code` |
 | `gled --json diff [PATH...]` | Field-level changes of edited files |
 | `gled restore PATH...` | Discard local edits of files (backup kept in `.gled/backups/`) |

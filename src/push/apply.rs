@@ -12,7 +12,7 @@ use crate::api::{ApiError, Client, Request};
 use crate::doc::build::{self, BuildOptions};
 use crate::doc::{self, Document, lists, wiki};
 use crate::files::{hash, state_dir, write_atomic};
-use crate::store::data::{self, Noteable};
+use crate::store::data;
 use crate::store::{DocRow, Store};
 
 #[derive(Debug, Clone, Serialize)]
@@ -137,13 +137,6 @@ fn wn(k: doc::Kind) -> WNoteable {
     }
 }
 
-fn dn(k: doc::Kind) -> Noteable {
-    match k {
-        doc::Kind::Mr => Noteable::MergeRequest,
-        doc::Kind::Issue => Noteable::Issue,
-    }
-}
-
 fn kind_key(k: doc::Kind) -> &'static str {
     match k {
         doc::Kind::Mr => "mr",
@@ -182,54 +175,12 @@ pub async fn execute(ctx: &ApplyCtx<'_>, plans: &[FilePlan]) -> PushReport {
     report
 }
 
-/// Refetch an MR/issue (item, discussions, approvals) into the DB and rebuild its document.
+/// Refetch an MR/issue into the DB and rebuild its document.
 async fn refresh_item(ctx: &ApplyCtx<'_>, kind: doc::Kind, iid: i64) -> Result<Document, String> {
-    let pid = ctx.pid();
-    let raw = ctx
-        .client
-        .send(&w::get_item(pid, wn(kind), iid))
-        .await
-        .map_err(|e| e.to_string())?
-        .body;
-    let discussions = ctx
-        .client
-        .pager(w::discussions(pid, wn(kind), iid))
-        .all()
-        .await
-        .map_err(|e| e.to_string())?;
-    let approvals = if kind == doc::Kind::Mr {
-        ctx.client
-            .send(&crate::api::endpoints::data::mr_approvals(pid, iid))
-            .await
-            .ok()
-            .map(|r| r.body)
-    } else {
-        None
-    };
-    let store = ctx.store;
-    let run = || -> crate::store::Result<()> {
-        let tx = store.conn().unchecked_transaction()?;
-        let mut users = Vec::new();
-        data::collect_users(&raw, &mut users);
-        for d in &discussions {
-            data::collect_users(d, &mut users);
-        }
-        data::upsert_users(&tx, &users)?;
-        let up = match kind {
-            doc::Kind::Mr => data::upsert_mr(&tx, &raw)?,
-            doc::Kind::Issue => data::upsert_issue(&tx, &raw)?,
-        };
-        data::replace_discussions(&tx, dn(kind), iid, &discussions)?;
-        if let Some(a) = &approvals {
-            data::upsert_approvals(&tx, up.id, a)?;
-        }
-        tx.commit()?;
-        Ok(())
-    };
-    run().map_err(|e| e.to_string())?;
+    crate::actions::refresh_item(ctx.client, ctx.store, ctx.pid(), kind, iid).await?;
     let d = match kind {
-        doc::Kind::Mr => build::mr_document(store, iid, ctx.build),
-        doc::Kind::Issue => build::issue_document(store, iid, ctx.build),
+        doc::Kind::Mr => build::mr_document(ctx.store, iid, ctx.build),
+        doc::Kind::Issue => build::issue_document(ctx.store, iid, ctx.build),
     };
     d.map_err(|e| e.to_string())?
         .ok_or_else(|| "item vanished after the push".to_string())

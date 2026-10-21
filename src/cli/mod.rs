@@ -1,12 +1,16 @@
 //! Command-line interface: argument definitions and dispatch.
 
 mod auth;
+mod ci;
 mod config;
 mod diff;
 mod doctor;
 mod init;
 mod issue;
+mod job;
 mod mr;
+mod pipeline;
+mod project;
 mod pull;
 mod push;
 mod remove;
@@ -121,6 +125,15 @@ pub enum Command {
     /// Issue commands
     #[command(subcommand)]
     Issue(issue::IssueCmd),
+    /// Pipelines from the local database
+    #[command(subcommand)]
+    Pipeline(pipeline::PipelineCmd),
+    /// Run, retry or cancel pipelines and jobs
+    #[command(subcommand)]
+    Ci(ci::CiCmd),
+    /// Job logs
+    #[command(subcommand)]
+    Job(job::JobCmd),
     /// Diagnose connectivity, TLS, token and workspace problems
     Doctor(doctor::DoctorArgs),
     /// Manage and verify the GitLab token
@@ -233,6 +246,9 @@ pub fn run(cli: Cli) -> Result<Exit> {
         Some(Command::Restore(args)) => restore::run(&ctx, args),
         Some(Command::Mr(cmd)) => mr::run(&ctx, cmd),
         Some(Command::Issue(cmd)) => issue::run(&ctx, cmd),
+        Some(Command::Pipeline(cmd)) => pipeline::run(&ctx, cmd),
+        Some(Command::Ci(cmd)) => ci::run(&ctx, cmd),
+        Some(Command::Job(cmd)) => job::run(&ctx, cmd),
         Some(Command::Doctor(args)) => doctor::run(&ctx, args),
         Some(Command::Auth(cmd)) => auth::run(&ctx, cmd),
         Some(Command::Config(cmd)) => config::run(&ctx, cmd),

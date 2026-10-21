@@ -76,6 +76,20 @@ gled push                           # show the plan, ask, apply
 gled push --yes --allow-merge       # non-interactive; merges/deletions need explicit flags
 ```
 
+glab-like commands:
+
+```sh
+gled mr list --state all --label backend    # from the local database
+gled mr view 12
+gled mr approve 12        # asks first; --yes for scripts
+gled mr merge 12 --squash
+gled ci run --ref main --var DEPLOY=1
+gled job log 345 --follow
+gled config set repo.path ~/src/web
+gled mr create --push     # from the current branch of repo.path
+gled mr checkout 12
+```
+
 Analyze offline:
 
 ```sh
