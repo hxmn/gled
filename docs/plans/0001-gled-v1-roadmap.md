@@ -465,7 +465,7 @@ The version shown for each milestone is the target. Before 1.0, minor bumps mark
 - [x] M0: Bootstrap and meta flags (0.1.0)
 - [x] M1: Workspace, store, config (0.2.0)
 - [x] M2: Credentials and API foundation (0.3.0)
-- [ ] M3: `gled init` and `gled doctor` (0.4.0)
+- [x] M3: `gled init` and `gled doctor` (0.4.0)
 - [ ] M4: Pull engine (0.5.0)
 - [ ] M5: Documents, render and parse (0.6.0)
 - [ ] M6: Status, diff, restore, merge on pull (0.7.0)

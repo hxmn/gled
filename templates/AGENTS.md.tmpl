@@ -28,6 +28,9 @@ offers offline analysis.
 | `gled --version` / `--changelog` / `--full-changelog` | Version and release notes |
 | `gled --agents` | (Re)write this guide into `./AGENTS.md` |
 | `gled completions <shell>` | Shell completion script |
+| `echo "$TOKEN" \| gled --no-input init DIR --url URL --token-stdin --project GROUP/PROJECT` | Create a project workspace (also `--search TEXT`, `--group PATH`, `--instance`) |
+| `gled --no-input init DIR --url URL --token-env VAR --group PATH [--include GLOB] [--exclude GLOB]` | Mirror a group recursively (children reuse the root's token) |
+| `gled doctor [--json]` | Diagnose connectivity, TLS, token, version and workspace problems |
 | `gled auth status [--url URL]` | Verify the token: user, scopes, expiry, GitLab version, read/write |
 | `echo "$TOKEN" \| gled auth login --url URL --token-stdin [--store db\|keyring\|hosts-file]` | Store a token (never type it into an interactive prompt from a script) |
 | `gled auth logout` | Remove the stored token |
@@ -45,14 +48,16 @@ it from any subdirectory. Never edit or commit anything inside `.gled/`.
 Global options: `-C <dir>` (run as if in `<dir>`), `--json`, `-v`/`-vv`, `-q`, `--no-input`,
 `--color auto|always|never`. Set `GLED_LOG=gled=debug` for detailed diagnostics on stderr.
 
-## Planned workflow *(planned)*
+## Planned workflow
 
-`gled init` → `gled pull` → edit files under `mrs/`, `issues/`, `wiki/` → `gled status` /
+`gled init` (available) → `gled pull` *(planned)* → edit files under `mrs/`, `issues/`, `wiki/` → `gled status` /
 `gled diff` → `gled push --dry-run` → `gled push --yes` → `gled pull`.
 
 ## Testing gled's behavior
 
 - Work in a throwaway directory (`mktemp -d`) and pass it with `-C`.
 - Verify outcomes through exit codes and `--json` output rather than by parsing human text.
+- Run `gled --json doctor` first when something fails; it pinpoints TLS, proxy, token and
+  version problems.
 - When reporting a problem, include `gled --version`, the exact command, the exit code, and stderr
   captured with `GLED_LOG=gled=debug` (tokens are redacted from logs).

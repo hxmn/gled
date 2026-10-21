@@ -34,10 +34,20 @@ gled config set --global api.concurrency 4         # for all workspaces
 
 Config keys are documented in [docs/config.md](docs/config.md).
 
+Set up a workspace:
+
+```sh
+gled init                                    # interactive: URL, token, what to mirror
+gled init acme --url https://gitlab.example.com --group acme     # a whole group, recursively
+echo "$TOKEN" | gled --no-input init api --url https://gitlab.example.com \
+    --token-stdin --project acme/api        # scripted
+gled doctor                                  # diagnose connectivity, TLS, token problems
+```
+
 Planned core workflow (see the roadmap):
 
 ```sh
-gled init            # log in, choose a project (or a group or the instance), fetch everything
+gled init            # log in, choose a project (or a group or the instance)
 gled status          # local edits vs the server
 gled push            # send edits to GitLab (shows a plan and asks first)
 gled pull            # fetch remote changes and merge them with your local edits

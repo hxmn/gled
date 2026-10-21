@@ -22,6 +22,15 @@ pub fn gled(config_dir: &Path) -> Command {
 
 /// A mock GitLab answering the identity endpoints for token `glpat-good` (version 18.11.0).
 pub async fn mock_gitlab() -> wiremock::MockServer {
+    mock_gitlab_with(|_| Box::pin(async {})).await
+}
+
+type MountFn = for<'a> fn(
+    &'a wiremock::MockServer,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>>;
+
+/// Like [`mock_gitlab`], with extra mocks mounted by `extra` before the catch-all 401.
+pub async fn mock_gitlab_with(extra: MountFn) -> wiremock::MockServer {
     use serde_json::json;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -55,6 +64,7 @@ pub async fn mock_gitlab() -> wiremock::MockServer {
         })))
         .mount(&server)
         .await;
+    extra(&server).await;
     // Anything else (wrong token) is unauthorized.
     Mock::given(method("GET"))
         .respond_with(

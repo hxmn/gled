@@ -2,6 +2,8 @@
 
 mod auth;
 mod config;
+mod doctor;
+mod init;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -45,9 +47,9 @@ pub struct Cli {
 /// Options accepted by every command.
 #[derive(Debug, Clone, Args)]
 pub struct GlobalArgs {
-    /// Run as if gled was started in DIR
-    #[arg(short = 'C', value_name = "DIR", global = true)]
-    pub dir: Option<PathBuf>,
+    /// Run as if gled was started in DIR (repeatable; each is relative to the previous, like git)
+    #[arg(short = 'C', value_name = "DIR", global = true, action = ArgAction::Append)]
+    pub dir: Vec<PathBuf>,
 
     /// Machine-readable JSON output
     #[arg(long, global = true)]
@@ -82,6 +84,10 @@ impl GlobalArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Bind this directory to a GitLab project, group or instance
+    Init(init::InitArgs),
+    /// Diagnose connectivity, TLS, token and workspace problems
+    Doctor(doctor::DoctorArgs),
     /// Manage and verify the GitLab token
     #[command(subcommand)]
     Auth(auth::AuthCmd),
@@ -149,12 +155,10 @@ pub fn main() -> ExitCode {
 
 /// Run a parsed command line.
 pub fn run(cli: Cli) -> Result<Exit> {
-    let cwd = match &cli.global.dir {
-        Some(dir) => std::env::current_dir()
-            .context("cannot determine the current directory")?
-            .join(dir),
-        None => std::env::current_dir().context("cannot determine the current directory")?,
-    };
+    let cwd = cli.global.dir.iter().fold(
+        std::env::current_dir().context("cannot determine the current directory")?,
+        |acc, d| acc.join(d),
+    );
     if !cwd.is_dir() {
         return Err(ExitError::usage(format!("not a directory: {}", cwd.display())).into());
     }
@@ -183,6 +187,8 @@ pub fn run(cli: Cli) -> Result<Exit> {
     }
 
     match cli.command {
+        Some(Command::Init(args)) => init::run(&ctx, args),
+        Some(Command::Doctor(args)) => doctor::run(&ctx, args),
         Some(Command::Auth(cmd)) => auth::run(&ctx, cmd),
         Some(Command::Config(cmd)) => config::run(&ctx, cmd),
         Some(Command::Completions { shell }) => {

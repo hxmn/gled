@@ -6,6 +6,23 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-10-21
+
+### Added
+
+- `gled init [DIR]` binds a directory to a GitLab project, or recursively to a group
+  (`--group`) or the instance (`--instance`).
+  - Interactive: URL → token → token storage → what to mirror (by path, from a list of your
+    projects, or by search).
+  - Every prompt has a flag: `--url`, `--token-stdin`, `--token-env`, `--from-glab`, `--store`,
+    `--project`, `--search`, `--group`, `--instance`.
+  - Recursive init mirrors the namespace tree. `--include`/`--exclude` globs filter projects,
+    archived projects are skipped unless `--include-archived`, and children reuse the root's token.
+- `gled doctor` checks the workspace, config, proxy settings, connectivity/TLS, token source,
+  token validity, scopes and expiry, the GitLab version and keyring availability, with a hint per
+  problem.
+- `-C` can be repeated; each value is relative to the previous one, as in git.
+
 ## [0.3.0] - 2026-10-21
 
 ### Added
@@ -56,7 +73,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hxmn/gled/releases/tag/v0.4.0
 [0.3.0]: https://github.com/hxmn/gled/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hxmn/gled/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxmn/gled/releases/tag/v0.1.0

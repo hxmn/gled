@@ -3,14 +3,19 @@
 use std::path::{Path, PathBuf};
 
 mod credentials;
+mod entities;
 
 pub use credentials::CredRow;
+pub use entities::IndexedProject;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::{M, MigrationDefinitionError, Migrations};
 
 /// Forward-only migrations, in order. Never edit a released entry; append a new one.
-const MIGRATIONS: &[M<'static>] = &[M::up(include_str!("migrations/0001_core.sql"))];
+const MIGRATIONS: &[M<'static>] = &[
+    M::up(include_str!("migrations/0001_core.sql")),
+    M::up(include_str!("migrations/0002_entities_index.sql")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

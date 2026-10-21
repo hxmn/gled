@@ -27,6 +27,15 @@ fn e2e_env() -> Option<(String, String)> {
             }
         }
     }
+    static SEED: std::sync::Once = std::sync::Once::new();
+    SEED.call_once(|| {
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.sh");
+        let st = std::process::Command::new(script)
+            .arg("seed")
+            .status()
+            .unwrap();
+        assert!(st.success(), "seeding failed");
+    });
     match (url, token) {
         (Some(u), Some(t)) => Some((u, t)),
         _ => panic!(
@@ -80,5 +89,77 @@ fn auth_login_and_status() {
             .unwrap()
             .iter()
             .any(|s| s == "api")
+    );
+}
+
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn init_group_and_project() {
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let run = |args: &[&str]| {
+        let out = common::gled(&cfg)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("--no-input")
+            .args(args)
+            .write_stdin(format!("{token}\n"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let v = run(&[
+        "--json",
+        "init",
+        "grp",
+        "--url",
+        &url,
+        "--token-stdin",
+        "--group",
+        "gled-e2e",
+    ]);
+    let dirs: Vec<_> = v["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["dir"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        dirs,
+        ["backend/api", "web"],
+        "archived gled-e2e/old must be skipped"
+    );
+    assert!(tmp.path().join("grp/backend/api/.gled/gled.db").is_file());
+
+    let v = run(&[
+        "--json",
+        "init",
+        "single",
+        "--url",
+        &url,
+        "--token-stdin",
+        "--project",
+        "gled-e2e/web",
+    ]);
+    assert_eq!(v["entity"], "gled-e2e/web");
+
+    let out = common::gled(&cfg)
+        .arg("-C")
+        .arg(tmp.path().join("grp/web"))
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
     );
 }
