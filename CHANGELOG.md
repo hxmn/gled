@@ -6,6 +6,26 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-10-22
+
+### Added
+
+- `gled sql [QUERY|-] [--format table|csv|json] [--schema]` runs read-only SQL over the workspace
+  database. The stable views (`v_merge_requests`, `v_mr_flow`, `v_issues`, `v_notes`,
+  `v_pipelines`, `v_jobs`, `v_artifacts`, `v_packages`) are documented in `docs/schema.md`. Every
+  base table also keeps the full GitLab object in a `raw` JSON column.
+- `gled report mr-flow | issues | ci | storage [--since 90d] [--format table|csv|json]`:
+  - `mr-flow`: merges per week with median and p90 time to merge and time to first review; open
+    and stale MRs; reviewer load
+  - `issues`: opened and closed per week; open issue age buckets; open issues per label
+  - `ci`: pipelines per week with success rate and median/p90 duration; failure rate and duration
+    per job; flaky jobs (failed, then passed on the same commit); slow stages. `--ref` limits it to
+    one ref.
+  - `storage`: artifact and package bytes by age, job, ref and package; what `remove --older-than
+    7d/30d/90d` would free at most
+- In group and instance roots, `sql` and `report` run over every project and add a `project`
+  column.
+
 ## [0.9.0] - 2026-10-22
 
 ### Added
@@ -194,7 +214,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/hxmn/gled/releases/tag/v0.10.0
 [0.9.0]: https://github.com/hxmn/gled/releases/tag/v0.9.0
 [0.8.0]: https://github.com/hxmn/gled/releases/tag/v0.8.0
 [0.7.0]: https://github.com/hxmn/gled/releases/tag/v0.7.0

@@ -76,6 +76,16 @@ gled push                           # show the plan, ask, apply
 gled push --yes --allow-merge       # non-interactive; merges/deletions need explicit flags
 ```
 
+Analyze offline:
+
+```sh
+gled sql "SELECT author, count(*) FROM v_merge_requests WHERE state = 'merged' GROUP BY author"
+gled sql --schema                       # documented views (docs/schema.md)
+gled report mr-flow --since 30d         # merge and review latency, stale MRs, reviewer load
+gled report ci --ref main               # success rate, durations, flaky jobs, slow stages
+gled report storage                     # what artifacts and packages cost
+```
+
 Clean up storage on GitLab:
 
 ```sh

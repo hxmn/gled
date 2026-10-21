@@ -36,6 +36,8 @@ offers offline analysis.
 | `gled --no-input push --yes [--allow-merge] [--allow-delete]` | Apply the plan. Exit 3 = confirmation flag missing, 4 = some operations failed or items changed remotely (pull, then push again), 5 = blocked files |
 | `gled --json remove artifacts --older-than 7d --dry-run` | Preview stale artifact cleanup (also `remove packages --older-than 30d --keep-latest 1`) |
 | `gled --no-input remove artifacts --older-than 7d --yes` | Delete them (never without the human's request) |
+| `gled --json sql "SELECT ... FROM v_merge_requests"` | Read-only SQL; `gled sql --schema` lists the views (`v_merge_requests`, `v_mr_flow`, `v_issues`, `v_notes`, `v_pipelines`, `v_jobs`, `v_artifacts`, `v_packages`) |
+| `gled --json report mr-flow\|issues\|ci\|storage [--since 90d]` | Ready-made reports (review latency, CI health, flaky jobs, storage) |
 | `gled --json status [--offline] [--exit-code]` | Local changes (`M`/`A`/`D`/`C` conflict/`!` invalid) and remote changes not yet pulled; exit 1 = changes, 5 = conflicts/invalid with `--exit-code` |
 | `gled --json diff [PATH...]` | Field-level changes of edited files |
 | `gled restore PATH...` | Discard local edits of files (backup kept in `.gled/backups/`) |
@@ -81,8 +83,8 @@ After `gled pull`, the SQLite database at `.gled/gled.db` holds:
 - pipelines, jobs and artifact metadata
 - environments, deployments, CI variables (keys only by default) and packages
 
-Each table has a `raw` column with the full API object. You can open the database read-only with
-`sqlite3 -readonly .gled/gled.db`. `.gled/logs/last-pull.json` describes the last pull.
+Query it with `gled sql` (read-only). Prefer the `v_*` views, which are a stable contract. Base
+tables also have a `raw` column with the full API object (`json_extract(raw, '$.field')`). `.gled/logs/last-pull.json` describes the last pull.
 
 ## Workspace layout
 

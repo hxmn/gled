@@ -10,8 +10,10 @@ mod mr;
 mod pull;
 mod push;
 mod remove;
+mod report;
 mod restore;
 mod scaffold;
+mod sql;
 mod status;
 
 use std::path::PathBuf;
@@ -102,6 +104,11 @@ pub enum Command {
     /// Clean up stale CI/CD artifacts or packages on GitLab
     #[command(subcommand)]
     Remove(remove::RemoveCmd),
+    /// Run read-only SQL over the workspace database (see docs/schema.md)
+    Sql(sql::SqlArgs),
+    /// Built-in reports over the synced data
+    #[command(subcommand)]
+    Report(report::ReportCmd),
     /// Show local edits, conflicts and remote changes not yet pulled
     Status(status::StatusArgs),
     /// Show field-level changes of local files
@@ -219,6 +226,8 @@ pub fn run(cli: Cli) -> Result<Exit> {
         Some(Command::Pull(args)) => pull::run(&ctx, args),
         Some(Command::Push(args)) => push::run(&ctx, args),
         Some(Command::Remove(cmd)) => remove::run(&ctx, cmd),
+        Some(Command::Sql(args)) => sql::run(&ctx, args),
+        Some(Command::Report(cmd)) => report::run(&ctx, cmd),
         Some(Command::Status(args)) => status::run(&ctx, args),
         Some(Command::Diff(args)) => diff::run(&ctx, args),
         Some(Command::Restore(args)) => restore::run(&ctx, args),

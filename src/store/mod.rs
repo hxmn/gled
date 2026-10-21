@@ -19,6 +19,7 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_core.sql")),
     M::up(include_str!("migrations/0002_entities_index.sql")),
     M::up(include_str!("migrations/0003_project_data.sql")),
+    M::up(include_str!("migrations/0004_views.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
