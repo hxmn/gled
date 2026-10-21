@@ -2,12 +2,15 @@
 
 mod auth;
 mod config;
+mod diff;
 mod doctor;
 mod init;
 mod issue;
 mod mr;
 mod pull;
+mod restore;
 mod scaffold;
+mod status;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -92,6 +95,12 @@ pub enum Command {
     Init(init::InitArgs),
     /// Fetch GitLab data into the workspace (incremental after the first run)
     Pull(pull::PullArgs),
+    /// Show local edits, conflicts and remote changes not yet pulled
+    Status(status::StatusArgs),
+    /// Show field-level changes of local files
+    Diff(diff::DiffArgs),
+    /// Discard local edits of files (re-render them from the last pull)
+    Restore(restore::RestoreArgs),
     /// Merge request commands
     #[command(subcommand)]
     Mr(mr::MrCmd),
@@ -201,6 +210,9 @@ pub fn run(cli: Cli) -> Result<Exit> {
     match cli.command {
         Some(Command::Init(args)) => init::run(&ctx, args),
         Some(Command::Pull(args)) => pull::run(&ctx, args),
+        Some(Command::Status(args)) => status::run(&ctx, args),
+        Some(Command::Diff(args)) => diff::run(&ctx, args),
+        Some(Command::Restore(args)) => restore::run(&ctx, args),
         Some(Command::Mr(cmd)) => mr::run(&ctx, cmd),
         Some(Command::Issue(cmd)) => issue::run(&ctx, cmd),
         Some(Command::Doctor(args)) => doctor::run(&ctx, args),

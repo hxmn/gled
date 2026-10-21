@@ -61,3 +61,10 @@ pub fn client_options(cfg: &Config, target: &Target, token: Secret) -> ClientOpt
 pub fn client(cfg: &Config, target: &Target, token: Secret) -> Result<Client, api::ApiError> {
     Client::new(client_options(cfg, target, token))
 }
+
+/// The verified username of the token user for `host`, from the nearest workspace that has it.
+pub fn username(chain: &crate::workspace::Chain, host: &str) -> Option<String> {
+    chain
+        .iter()
+        .find_map(|w| w.store().ok()?.cred_get(host).ok()??.username)
+}

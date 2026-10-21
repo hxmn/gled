@@ -57,6 +57,17 @@ After a pull, the workspace contains editable files: `mrs/active/<iid>-<slug>.md
 [docs/format.md](docs/format.md) for the format. `gled mr new` and `gled issue new` scaffold new
 items.
 
+Review and manage local edits:
+
+```sh
+gled status              # M modified, A new, D deleted, C conflict, ! invalid; plus remote changes
+gled diff mrs/active/1-add-login-page.md
+gled restore mrs/active/1-add-login-page.md    # discard local edits
+```
+
+`gled pull` merges remote changes into files you edited. Conflicts are marked in the file, as in
+git.
+
 Planned core workflow (see the roadmap):
 
 ```sh

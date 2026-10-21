@@ -337,10 +337,25 @@ pub(crate) async fn materialize(
                 "{} written, {} moved, {} removed, {} unchanged",
                 f.written, f.moved, f.removed, f.unchanged
             );
+            if !f.merged.is_empty() {
+                detail.push_str(&format!("; {} merged with local edits", f.merged.len()));
+            }
+            if !f.conflicted.is_empty() {
+                detail.push_str(&format!(
+                    " ({} with conflicts, see `gled status`)",
+                    f.conflicted.len()
+                ));
+            }
             if !f.modified.is_empty() {
                 detail.push_str(&format!(
-                    "; {} with local edits not updated (see `gled status`)",
+                    "; {} need a manual merge (see `gled diff`)",
                     f.modified.len()
+                ));
+            }
+            if !f.invalid.is_empty() {
+                detail.push_str(&format!(
+                    "; {} invalid file(s) left untouched (see `gled status`)",
+                    f.invalid.len()
                 ));
             }
             for w in &f.warnings {

@@ -32,6 +32,9 @@ offers offline analysis.
 | `gled --no-input init DIR --url URL --token-env VAR --group PATH [--include GLOB] [--exclude GLOB]` | Mirror a group recursively (children reuse the root's token) |
 | `gled --no-input pull [--only mrs,issues,ci] [--full]` | Fetch GitLab data into `.gled/gled.db` (incremental; exit 4 = some groups failed) |
 | `gled mr new TITLE --source BRANCH` / `gled issue new TITLE` | Scaffold a file in `mrs/new/` or `issues/new/` to create on push *(push: planned)* |
+| `gled --json status [--offline] [--exit-code]` | Local changes (`M`/`A`/`D`/`C` conflict/`!` invalid) and remote changes not yet pulled; exit 1 = changes, 5 = conflicts/invalid with `--exit-code` |
+| `gled --json diff [PATH...]` | Field-level changes of edited files |
+| `gled restore PATH...` | Discard local edits of files (backup kept in `.gled/backups/`) |
 | `gled doctor [--json]` | Diagnose connectivity, TLS, token, version and workspace problems |
 | `gled auth status [--url URL]` | Verify the token: user, scopes, expiry, GitLab version, read/write |
 | `echo "$TOKEN" \| gled auth login --url URL --token-stdin [--store db\|keyring\|hosts-file]` | Store a token (never type it into an interactive prompt from a script) |
@@ -57,6 +60,11 @@ How to edit them:
   `<!-- gled:new -->` is a new comment. `[ ]` → `[x]` resolves a thread. You can edit only your own
   notes.
 - **Markers.** Never change the `<!-- gled:... -->` marker lines themselves.
+- **Conflicts after `gled pull`.**
+  - A `conflicts:` block in the front matter: set the fields to the wanted values, then delete the
+    block.
+  - `<<<<<<< local` … `>>>>>>> remote` markers: edit the text and remove the markers.
+  - `gled status --exit-code` returns 5 until every conflict is resolved.
 - **Spec.** The full format is in the gled repository's `docs/format.md`.
 
 ## Data available offline

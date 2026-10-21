@@ -123,5 +123,15 @@ pub fn fixture_workspace(dir: &std::path::Path, base_url: &str) -> gled::workspa
     store
         .cred_set(&target.host, target.display_url(), "db", Some("glpat-good"))
         .unwrap();
+    store
+        .cred_set_verification(
+            &target.host,
+            1,
+            "root",
+            Some("[\"api\"]"),
+            None,
+            "2026-10-21T00:00:00Z",
+        )
+        .unwrap();
     ws
 }

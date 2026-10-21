@@ -148,7 +148,7 @@ async fn pull_writes_the_tree_and_files_parse_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn local_edits_are_kept_and_state_changes_move_files() {
+async fn local_edits_are_merged_and_state_changes_move_files() {
     let t = T::new().await;
     t.pull(&[]);
     let edited_path = "mrs/active/1-add-login-page.md";
@@ -178,19 +178,26 @@ async fn local_edits_are_kept_and_state_changes_move_files() {
     })
     .await;
     let report = t.pull(&[]);
-    assert_eq!(
-        t.read(edited_path),
-        edited,
-        "a locally edited file must not be overwritten"
+    // The local description edit and the remote title change are merged.
+    let merged = t.read(edited_path);
+    assert!(
+        merged.contains("Implements the login page, v2."),
+        "{merged}"
     );
     assert!(
-        files_detail(&report).contains("1 with local edits not updated"),
+        merged.contains("title: Add login page (remote)"),
+        "{merged}"
+    );
+    assert!(
+        files_detail(&report).contains("1 merged with local edits"),
         "{report:#}"
     );
     assert_eq!(
-        report["files"]["modified"],
+        report["files"]["merged"],
         serde_json::json!(["mrs/active/1-add-login-page.md"])
     );
+    // The pre-merge file was backed up.
+    assert!(t.ws().join(".gled/backups").is_dir());
     assert!(!t.ws().join("mrs/active/2-rework-settings.md").exists());
     assert!(
         t.read("mrs/closed/2-rework-settings.md")

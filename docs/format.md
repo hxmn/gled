@@ -170,6 +170,30 @@ Wiki files contain the page content exactly, with no front matter. The path mirr
 ## How pull treats your edits
 
 - **Unmodified files** are rewritten from the server data.
-- **Locally edited files** are never overwritten. Merging local edits with remote changes arrives
-  with gled 0.7 (see [ADR-0008](adrs/0008-sync-merge-conflicts.md)).
+- **Locally edited files** are merged with the remote changes
+  ([ADR-0008](adrs/0008-sync-merge-conflicts.md)):
+  - Fields changed on only one side merge on their own.
+  - Label, assignee and reviewer lists combine both sides.
+  - Text is merged line by line.
+  - Your pending replies, new comments and resolve toggles are kept.
+  - The previous version of the file is saved under `.gled/backups/<timestamp>/`.
+- **Conflicts** happen when both sides changed the same field or the same lines:
+  - A conflicting **field** goes into a `conflicts:` block, for example
+    `milestone: {local: v1.4, remote: v1.5}`. The file keeps your value; set the field to what you
+    want, then delete the block.
+  - Conflicting **text** gets markers:
+
+    ```
+    <<<<<<< local
+    your lines
+    =======
+    their lines
+    >>>>>>> remote
+    ```
+
+    Keep what you want and remove the markers.
+  - `gled status` shows such files as `C`, and `gled push` refuses them until they are resolved.
+- **labels.yaml and milestones.yaml** changed on both sides are not merged automatically. Use
+  `gled diff` to compare, and `gled restore` to discard your side.
+- **Files that do not parse** are left untouched (`!` in `gled status`).
 - **Items deleted on the server** have their files removed, unless you edited them.

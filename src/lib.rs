@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod changes;
 pub mod cli;
 pub mod config;
 pub mod doc;
@@ -12,10 +13,12 @@ pub mod exit;
 pub mod files;
 pub mod init;
 pub mod logging;
+pub mod merge;
 pub mod meta;
 pub mod output;
 pub mod secret;
 pub mod session;
+pub mod status;
 pub mod store;
 pub mod sync;
 pub mod ui;

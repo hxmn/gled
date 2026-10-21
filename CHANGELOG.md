@@ -6,6 +6,27 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-10-22
+
+### Added
+
+- `gled pull` now merges remote changes into files you edited, instead of skipping them:
+  - Fields changed on only one side merge on their own.
+  - Labels, assignees and reviewers combine both sides' additions and removals.
+  - Description, comment and wiki text is merged line by line.
+  - Pending replies, new comments and resolve toggles are always kept.
+  - Conflicting fields are recorded in a `conflicts:` block, and conflicting text gets
+    `<<<<<<< local` / `>>>>>>> remote` markers.
+  - The previous version of a merged file is saved under `.gled/backups/`.
+  - Files that do not parse are left untouched and reported.
+- `gled status [--offline] [--exit-code]` shows each local file as `M` modified, `A` new,
+  `D` deleted, `C` conflict or `!` invalid, with a summary of the changes. It also counts remote
+  changes not yet pulled (merge requests, issues, pipelines, new comments). Group and instance
+  roots show each project. With `--exit-code` it exits 1 for local changes and 5 for conflicts or
+  invalid files.
+- `gled diff [PATH...]` shows field-level changes and unified diffs of text.
+- `gled restore PATH...` discards local edits (the previous content is backed up).
+
 ## [0.6.0] - 2026-10-21
 
 ### Added
@@ -124,7 +145,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/hxmn/gled/releases/tag/v0.7.0
 [0.6.0]: https://github.com/hxmn/gled/releases/tag/v0.6.0
 [0.5.0]: https://github.com/hxmn/gled/releases/tag/v0.5.0
 [0.4.0]: https://github.com/hxmn/gled/releases/tag/v0.4.0

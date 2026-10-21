@@ -468,7 +468,7 @@ The version shown for each milestone is the target. Before 1.0, minor bumps mark
 - [x] M3: `gled init` and `gled doctor` (0.4.0)
 - [x] M4: Pull engine (0.5.0)
 - [x] M5: Documents, render and parse (0.6.0)
-- [ ] M6: Status, diff, restore, merge on pull (0.7.0)
+- [x] M6: Status, diff, restore, merge on pull (0.7.0)
 - [ ] M7: Push (0.8.0)
 - [ ] M8: Remove (0.9.0)
 - [ ] M9: Analysis (0.10.0)

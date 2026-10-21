@@ -38,8 +38,14 @@ pub struct FilesReport {
     pub moved: usize,
     pub removed: usize,
     pub unchanged: usize,
-    /// Files with local edits that were not updated.
+    /// Files edited locally and changed on the server that need a manual merge (lists).
     pub modified: Vec<String>,
+    /// Files edited locally whose remote changes were merged in.
+    pub merged: Vec<String>,
+    /// Merged files that now contain conflicts (`conflicts:` block or markers).
+    pub conflicted: Vec<String>,
+    /// Locally edited files that do not parse; left untouched.
+    pub invalid: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -199,6 +205,101 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
     fs::rename(&tmp, path).map_err(err)
 }
 
+/// Copy `text` (the current content of `rel`) to `.gled/backups/<UTC timestamp>/<rel>`.
+pub fn backup(root: &Path, rel: &str, text: &str) -> Result<PathBuf> {
+    let ts = jiff::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%SZ")
+        .to_string();
+    let dest = root.join(".gled/backups").join(ts).join(rel);
+    write_atomic(&dest, text)?;
+    Ok(dest)
+}
+
+/// Three-way merge a locally edited file with the new remote version (ADR-0008).
+#[allow(clippy::too_many_arguments)]
+fn merge_into(
+    root: &Path,
+    store: &Store,
+    row: &DocRow,
+    current: &str,
+    d: &Desired,
+    target: &Path,
+    remote_hash: &str,
+    report: &mut FilesReport,
+) -> Result<()> {
+    let merged: Option<(String, bool)> = match d.kind {
+        "mr" | "issue" => {
+            let kind = if d.kind == "mr" {
+                doc::Kind::Mr
+            } else {
+                doc::Kind::Issue
+            };
+            let base: Option<Document> = serde_json::from_str(&row.base).ok();
+            let remote: Option<Document> = serde_json::from_str(&d.base).ok();
+            match (doc::parse(kind, current), base, remote) {
+                (Err(e), _, _) => {
+                    report.invalid.push(format!("{}: {e}", row.path));
+                    return Ok(());
+                }
+                (Ok(local), Some(base), Some(remote)) => {
+                    let m = crate::merge::merge_docs(&base, &local, &remote);
+                    for w in &m.warnings {
+                        report.warnings.push(format!("{}: {w}", row.path));
+                    }
+                    Some((doc::render(&m.doc), crate::merge::doc_has_conflicts(&m.doc)))
+                }
+                _ => None,
+            }
+        }
+        "wiki" => {
+            let content = |base: &str| -> Option<String> {
+                serde_json::from_str::<serde_json::Value>(base)
+                    .ok()?
+                    .get("content")?
+                    .as_str()
+                    .map(str::to_string)
+            };
+            match content(&row.base) {
+                Some(base) => {
+                    let (text, conflict) = crate::merge::merge_text(&base, current, &d.text);
+                    let mut text = text;
+                    if !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    Some((text, conflict))
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    let Some((text, conflict)) = merged else {
+        report.modified.push(row.path.clone());
+        return Ok(());
+    };
+    backup(root, &row.path, current)?;
+    write_atomic(&root.join(target), &text)?;
+    let new_path = rel_str(target);
+    if new_path != row.path {
+        remove_file(root, &root.join(&row.path))?;
+    }
+    // Keep the hash of the *remote* render, so the file still counts as locally modified and
+    // the next pull merges again instead of overwriting the pending edits.
+    store.doc_put(&DocRow {
+        path: new_path.clone(),
+        kind: d.kind.to_string(),
+        key: d.key.clone(),
+        base: d.base.clone(),
+        hash: remote_hash.to_string(),
+        remote_updated_at: d.remote_updated_at.clone(),
+    })?;
+    if conflict {
+        report.conflicted.push(new_path.clone());
+    }
+    report.merged.push(new_path);
+    Ok(())
+}
+
 /// Remove `path` and then empty parent directories up to (not including) `root`.
 fn remove_file(root: &Path, path: &Path) -> Result<()> {
     match fs::remove_file(path) {
@@ -334,7 +435,7 @@ fn apply(root: &Path, store: &Store, d: Desired, report: &mut FilesReport) -> Re
                         // Nothing changed on the server; the local edits are pending a push.
                         report.unchanged += 1;
                     } else {
-                        report.modified.push(row.path.clone());
+                        merge_into(root, store, &row, &current, &d, &target, &new_hash, report)?;
                     }
                 }
                 state => {

@@ -250,6 +250,22 @@ fn init_with_pull_and_incremental_comment_detection() {
     assert!(web.join("wiki/home.md").is_file());
     assert!(web.join("labels.yaml").is_file());
 
+    // Right after a pull: nothing local, and the remote check works against real GitLab.
+    let out = common::gled(&cfg)
+        .arg("-C")
+        .arg(&web)
+        .args(["--json", "status", "--exit-code"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let st: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(st[0]["remote"].is_object(), "{st:#}");
+
     // A comment on the merged MR does not bump its updated_at (ADR-0015) but must still arrive.
     let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
         .as_i64()

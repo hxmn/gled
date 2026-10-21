@@ -1,6 +1,6 @@
 [package]
 name = "gled"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.95"
 description = "GitLab EDitor: mirror GitLab projects locally, edit MRs/issues as files, push changes back, analyze offline"
@@ -16,6 +16,7 @@ anyhow = "1.0.104"
 blake3 = "1.8.7"
 clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4.6.11"
+diffy = "0.5.2"
 globset = "0.4.20"
 humantime = "2.4.0"
 indicatif = "0.18.6"
