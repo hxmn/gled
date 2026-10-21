@@ -48,11 +48,12 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
    from `docs/reference/gitlab-api.md`, fix that file.
 5. **Implement with tests** (ADR-0011): unit, property, snapshot and wiremock integration tests as
    appropriate. Bugs get a regression test first.
-6. **Verify.** All of these must pass:
+6. **Verify.** `scripts/check.sh` must pass. It runs these, stopping at the first failure:
    ```sh
    cargo fmt --all --check
    cargo clippy --all-targets --all-features -- -D warnings
    cargo test --all-features
+   cargo deny check && scripts/crate-age.sh --lock
    ```
    Run the e2e suite as well when the change touches the API, sync or push and Docker is available:
    ```sh
@@ -70,7 +71,7 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
    commands or flags change), `README.md`, and `docs/format.md`, `docs/config.md` and
    `docs/schema.md` when relevant.
 9. **Commit.** Make one local commit on `main` per milestone, or per ad-hoc task, after
-   verification passes. **Never push.** The owner reviews and pushes. Message format:
+   verification passes, gated as `scripts/check.sh && git commit …`. **Never push.** The owner reviews and pushes. Message format:
    `feat(m3): gled init and doctor (v0.4.0)`, or `fix: … (v0.4.1)`.
 10. **Close out.** Set the plan's status to `Done`, tick the milestone in the roadmap tracker, and
     write a short summary for the owner: what changed, how it was verified, and anything skipped
