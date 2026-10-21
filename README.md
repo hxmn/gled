@@ -1,115 +1,120 @@
-# gled — GitLab EDitor
+# gled: GitLab EDitor
 
-gled mirrors a GitLab project, group or whole instance into a local directory. Its data goes into a
-SQLite database for offline analysis. Merge requests, issues, wiki pages, labels and milestones
-become editable files, and gled pushes your edits back to the server safely.
+gled mirrors a GitLab project, group or whole instance into a local directory:
 
-> **Status:** early development. See the [roadmap](docs/plans/0001-gled-v1-roadmap.md) for what
-> works today and what is planned. `gled --changelog` shows what is in your build.
+- **Database.** Every MR, issue, discussion, wiki page, label, milestone, branch, tag, release,
+  pipeline, job, environment, deployment, CI variable (keys only by default) and package goes into
+  a SQLite database.
+- **Editable files.** MRs, issues, wiki pages, labels and milestones become markdown and YAML files
+  you (or a coding agent) can edit.
+- **Push.** `gled push` sends your edits back, after showing a plan and asking.
+- **Merge.** `gled pull` merges remote changes into your edits, much as git does.
+- **On top of that:**
+  - glab-style actions (approve, merge, comment, run pipelines, follow job logs, check out MR
+    branches)
+  - offline SQL and reports
+  - cleanup of stale artifacts and packages
+
+It works with GitLab 18.0 and newer (CE and EE), self-managed or gitlab.com, on Linux and macOS.
 
 ## Install
 
-Prebuilt binaries for Linux and macOS (x86_64 and aarch64) are attached to every
-[GitHub release](https://github.com/hxmn/gled/releases). From source:
+Every release on [GitHub](https://github.com/hxmn/gled/releases) has binaries for Linux and macOS
+(x86_64 and aarch64). To build from source (Rust 1.95+):
 
 ```sh
 cargo install --git https://github.com/hxmn/gled
 ```
 
-## Usage
+## Quick start
 
 ```sh
-gled --help              # commands and options
-gled --version           # version
-gled --changelog         # what changed in this version
-gled --full-changelog    # every version
-gled --agents            # write AGENTS.md so coding agents know how to drive gled
-gled completions zsh     # shell completions
-gled auth status         # verify the token (user, scopes, expiry, GitLab version)
-echo "$TOKEN" | gled auth login --url https://gitlab.example.com --token-stdin
-gled config list --all   # every config key, its value and where it comes from
-gled config set fetch.pipelines.since 30d          # in the current workspace
-gled config set --global api.concurrency 4         # for all workspaces
+mkdir web && cd web
+gled init          # asks for the GitLab URL, a personal access token (scope `api`), where to keep
+                   # the token, and what to mirror; then pulls everything
+gled status        # local edits and remote changes
+$EDITOR mrs/active/12-add-login-page.md   # change labels, reply to a thread, ...
+gled diff          # what you changed, field by field
+gled push          # shows the plan, asks, applies it
+gled pull          # later: fetch updates; merges with any local edits
 ```
 
-Config keys are documented in [docs/config.md](docs/config.md).
-
-Set up a workspace:
+Scripted setup (CI, agents):
 
 ```sh
-gled init                                    # interactive: URL, token, what to mirror
-gled init acme --url https://gitlab.example.com --group acme     # a whole group, recursively
-echo "$TOKEN" | gled --no-input init api --url https://gitlab.example.com \
-    --token-stdin --project acme/api        # scripted
-gled doctor                                  # diagnose connectivity, TLS, token problems
+echo "$TOKEN" | gled --no-input init web --url https://gitlab.example.com \
+    --token-stdin --project acme/web
+gled --no-input init acme --url https://gitlab.example.com --token-env GITLAB_TOKEN \
+    --group acme --exclude 'acme/legacy-*'     # a whole group, one directory per project
 ```
 
-Fetch data (incremental after the first run):
+## The workspace
+
+```
+.gled/                          database, backups, downloads, logs (managed by gled)
+mrs/active|closed/<iid>-<slug>.md
+issues/open|closed/<iid>-<slug>.md
+mrs/new/, issues/new/           files to create on push (`gled mr new`, `gled issue new`)
+wiki/<slug>.md                  wiki pages
+labels.yaml, milestones.yaml
+```
+
+An MR file has YAML front matter (title, state, draft, labels, milestone, assignees, reviewers,
+…), then the description, then every discussion thread. In a thread you can:
+- reply under `<!-- gled:reply -->`
+- tick `[x]` to resolve it
+- edit your own comments
+
+New comments go under `<!-- gled:new -->`. The full format is in [docs/format.md](docs/format.md).
+
+Group and instance roots mirror the namespace tree, and commands run there apply to every
+project.
+
+## Commands
+
+| | |
+|---|---|
+| `gled init [DIR]` | Bind a directory to a project (`--project`/`--search`), a group (`--group`) or the instance (`--instance`). Every prompt has a flag. |
+| `gled pull [--only GROUPS] [--full]` | Fetch data. Incremental after the first run. Merges remote changes into edited files. |
+| `gled status [--offline] [--exit-code]` | `M` modified, `A` new, `D` deleted, `C` conflict, `!` invalid; plus remote changes not pulled yet |
+| `gled diff [PATH…]`, `gled restore PATH…` | Field-level diff; discard local edits |
+| `gled push [PATH…] [--dry-run] [--yes] [--allow-merge] [--allow-delete]` | Send edits. Plan first, freshness checks, never duplicates comments on re-run. |
+| `gled mr list\|view\|new\|create\|checkout\|approve\|unapprove\|merge\|rebase\|comment\|close\|reopen` | Merge requests |
+| `gled issue list\|view\|new\|comment\|close\|reopen` | Issues |
+| `gled pipeline list\|view`, `gled ci run\|retry\|cancel`, `gled job log [--follow]` | CI/CD |
+| `gled sql QUERY`, `gled report mr-flow\|issues\|ci\|storage` | Offline analysis ([docs/schema.md](docs/schema.md)) |
+| `gled remove artifacts\|packages --older-than 7d` | Clean up storage (preview, then confirm) |
+| `gled auth status\|login\|logout`, `gled doctor` | Token management; diagnose TLS, proxy, token and version problems |
+| `gled config list\|get\|set\|unset [--global]` | Settings ([docs/config.md](docs/config.md)) |
+| `gled --version`, `--changelog`, `--full-changelog`, `--agents`, `completions SHELL` | Meta |
+
+Examples:
 
 ```sh
-gled pull                       # everything: MRs, issues, discussions, wiki, CI, packages, ...
-gled pull --only mrs,issues     # just some resource groups
-gled pull --full                # refetch everything and detect deletions
+gled mr list --state all --label backend
+gled mr approve 12 && gled mr merge 12 --squash
+gled ci run --ref main --var DEPLOY=1 && gled job log 345 --follow
+gled config set repo.path ~/src/web && gled mr create --push && gled mr checkout 12
+gled sql "SELECT author, avg(hours_to_merge) FROM v_merge_requests WHERE state = 'merged' GROUP BY author"
+gled report ci --ref main --since 30d
+gled remove artifacts --older-than 30d --dry-run
 ```
 
-After a pull, the workspace contains editable files: `mrs/active/<iid>-<slug>.md`,
-`issues/open/...`, `wiki/...`, `labels.yaml` and `milestones.yaml`. See
-[docs/format.md](docs/format.md) for the format. `gled mr new` and `gled issue new` scaffold new
-items.
+## Safety
 
-Review and manage local edits:
-
-```sh
-gled status              # M modified, A new, D deleted, C conflict, ! invalid; plus remote changes
-gled diff mrs/active/1-add-login-page.md
-gled restore mrs/active/1-add-login-page.md    # discard local edits
-```
-
-`gled pull` merges remote changes into files you edited. Conflicts are marked in the file, as in
-git.
-
-Send edits to GitLab:
-
-```sh
-gled push --dry-run                 # the plan only
-gled push                           # show the plan, ask, apply
-gled push --yes --allow-merge       # non-interactive; merges/deletions need explicit flags
-```
-
-glab-like commands:
-
-```sh
-gled mr list --state all --label backend    # from the local database
-gled mr view 12
-gled mr approve 12        # asks first; --yes for scripts
-gled mr merge 12 --squash
-gled ci run --ref main --var DEPLOY=1
-gled job log 345 --follow
-gled config set repo.path ~/src/web
-gled mr create --push     # from the current branch of repo.path
-gled mr checkout 12
-```
-
-Analyze offline:
-
-```sh
-gled sql "SELECT author, count(*) FROM v_merge_requests WHERE state = 'merged' GROUP BY author"
-gled sql --schema                       # documented views (docs/schema.md)
-gled report mr-flow --since 30d         # merge and review latency, stale MRs, reviewer load
-gled report ci --ref main               # success rate, durations, flaky jobs, slow stages
-gled report storage                     # what artifacts and packages cost
-```
-
-Clean up storage on GitLab:
-
-```sh
-gled remove artifacts --older-than 7d --dry-run    # preview
-gled remove artifacts --older-than 7d              # asks before deleting; job logs are kept
-gled remove packages --older-than 7d8h --keep-latest 2
-```
-
-The core loop: `gled init` → `gled pull` → edit files → `gled status` / `gled diff` →
-`gled push` → `gled pull`.
+- **Confirmation.** Everything that changes GitLab shows what it will do and asks first. Scripts
+  pass `--yes`. Merges and deletions in `push` additionally need `--allow-merge` /
+  `--allow-delete`. Without a terminal and without `--yes`, gled exits with code 3 and changes
+  nothing.
+- **Freshness.** `push` checks that every item is still as you last pulled it, and skips items that
+  changed on GitLab in the meantime.
+- **Backups and audit.** Merged and restored files are backed up under `.gled/backups/`. Every
+  server change is logged in the database (`oplog` table).
+- **Secrets.** CI/CD variable values are not stored unless `fetch.ci_variable_values=true`.
+  Artifacts and package files are only downloaded with `fetch.artifacts` / `fetch.packages`.
+- **Token storage.** The token lives in the workspace database (mode 0600, git-ignored), in the OS
+  keyring, or in `~/.config/gled/hosts.toml`. You choose at `init`. `GLED_TOKEN` and `GITLAB_TOKEN`
+  override it.
 
 ## Exit codes
 
@@ -119,13 +124,20 @@ The core loop: `gled init` → `gled pull` → edit files → `gled status` / `g
 | 1 | Error |
 | 2 | Usage error |
 | 3 | Confirmation required (no TTY and no `--yes`) |
-| 4 | Partial failure |
+| 4 | Partial failure (some operations or projects failed, or items changed remotely) |
 | 5 | Blocked by conflicts or invalid files |
+
+## Coding agents
+
+Run `gled --agents` in a workspace. It writes `AGENTS.md`, a guide that teaches Claude Code,
+Codex and others how to drive and test gled safely.
 
 ## Development
 
-Conventions for contributors and coding agents are in [AGENTS.md](AGENTS.md). Architecture
-decisions are in [docs/adrs](docs/adrs/README.md), and plans are in [docs/plans](docs/plans/README.md).
+Conventions are in [AGENTS.md](AGENTS.md), decisions in [docs/adrs](docs/adrs/README.md), plans in
+[docs/plans](docs/plans/README.md), the GitLab API notes in [docs/reference](docs/reference/), and
+the performance baseline in
+[docs/reference/performance.md](docs/reference/performance.md).
 
 ## License
 

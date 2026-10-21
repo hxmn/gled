@@ -111,6 +111,13 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
 - **Dependencies** follow ADR-0013: no crate release younger than 14 days (except security fixes),
   `cargo deny check` passes, and adding a significant dependency needs an ADR.
 
+## Editing pitfalls
+
+- When you change files with scripts (sed, Python), verify that every replacement matched, for
+  example by asserting the old text is present. rustfmt reflows long lines, so a pattern copied
+  from an earlier version of a file can silently miss.
+- Never pipe `scripts/check.sh` into another command before `&&`: the pipe hides its exit status.
+
 ## Safety rules for agents
 
 - Never run `gled push`, `gled remove`, MR or CI actions, or any other server-changing call against
@@ -128,6 +135,6 @@ cargo run -- --help                    # CLI help
 cargo run -- --changelog               # changelog for the current version
 cargo test changelog                   # changelog guard
 cargo insta review                     # review snapshot changes (cargo-insta)
-scripts/e2e-gitlab.sh up|token|seed|capture|status|stop|down
+scripts/e2e-gitlab.sh up|token|seed|capture|runner|wait-pipelines|status|stop|down
 scripts/crate-age.sh <crate>...        # newest releases + the pick that satisfies the 14-day rule
 ```

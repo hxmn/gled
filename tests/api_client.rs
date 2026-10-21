@@ -296,3 +296,65 @@ async fn token_is_not_forwarded_on_cross_host_redirect() {
     );
     assert!(!reqs[0].headers.contains_key("private-token"));
 }
+
+#[tokio::test]
+async fn slows_down_when_rate_limit_is_nearly_exhausted() {
+    let server = MockServer::start().await;
+    let reset = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 2)
+    .to_string();
+    Mock::given(method("GET"))
+        .and(path("/api/v4/first"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ratelimit-limit", "2000")
+                .insert_header("ratelimit-remaining", "0")
+                .insert_header("ratelimit-reset", reset.as_str())
+                .set_body_json(json!({})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/second"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let c = client(&server, 2);
+    c.send(&Request::get("first")).await.unwrap();
+    let started = Instant::now();
+    c.send(&Request::get("second")).await.unwrap();
+    assert!(
+        started.elapsed() >= Duration::from_millis(900),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn error_messages_are_concise() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/user"))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({"message": "401 Unauthorized"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/html"))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_string("<!doctype html><html>nope</html>"),
+        )
+        .mount(&server)
+        .await;
+    let c = client(&server, 2);
+    let e = c.send(&Request::get("user")).await.unwrap_err().to_string();
+    assert!(e.contains(": 401 Unauthorized. The token"), "{e}");
+    assert!(!e.contains("401 Unauthorized: 401"), "{e}");
+    let e = c.send(&Request::get("html")).await.unwrap_err().to_string();
+    assert!(e.contains("HTML page instead of the GitLab API"), "{e}");
+    assert!(!e.contains("<!doctype"), "{e}");
+}

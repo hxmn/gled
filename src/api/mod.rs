@@ -197,6 +197,8 @@ impl ApiResponse {
 
 struct Inner {
     requests: AtomicU64,
+    /// Adaptive throttling: no request starts before this instant (shared by clones).
+    not_before: std::sync::Mutex<Option<Instant>>,
     http: reqwest::Client,
     base: Url,
     api: Url,
@@ -258,6 +260,7 @@ impl Client {
         Ok(Self {
             inner: Arc::new(Inner {
                 requests: AtomicU64::new(0),
+                not_before: std::sync::Mutex::new(None),
                 http,
                 base,
                 api,
@@ -307,6 +310,51 @@ impl Client {
         Ok(url)
     }
 
+    /// Slow down when GitLab reports a nearly exhausted rate-limit budget: under 10% left, wait
+    /// `(reset - now) / remaining` (max 10 s) before the next request; at 0, wait for the reset
+    /// (max 60 s).
+    fn note_rate_limit(&self, headers: &HeaderMap) {
+        let get = |k: &str| -> Option<u64> { headers.get(k)?.to_str().ok()?.trim().parse().ok() };
+        let (Some(remaining), Some(limit)) = (get("ratelimit-remaining"), get("ratelimit-limit"))
+        else {
+            return;
+        };
+        if limit == 0 || remaining.saturating_mul(10) >= limit {
+            return;
+        }
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let until_reset = get("ratelimit-reset")
+            .map(|r| r.saturating_sub(now))
+            .unwrap_or(60);
+        let wait = if remaining == 0 {
+            Duration::from_secs(until_reset.clamp(1, 60))
+        } else {
+            Duration::from_secs_f64((until_reset as f64 / remaining as f64).min(10.0))
+        };
+        tracing::info!(
+            "rate limit nearly exhausted ({remaining}/{limit} left); pausing {:.1}s",
+            wait.as_secs_f32()
+        );
+        let until = Instant::now() + wait;
+        let mut nb = self.inner.not_before.lock().expect("throttle lock");
+        if nb.is_none_or(|t| t < until) {
+            *nb = Some(until);
+        }
+    }
+
+    async fn throttle(&self) {
+        let until = *self.inner.not_before.lock().expect("throttle lock");
+        if let Some(t) = until {
+            let now = Instant::now();
+            if t > now {
+                tokio::time::sleep(t - now).await;
+            }
+        }
+    }
+
     /// Send a request with retries; returns the response or a typed error.
     pub async fn send(&self, req: &Request) -> Result<ApiResponse> {
         let url = self.url_for(req)?;
@@ -315,6 +363,7 @@ impl Client {
         let mut attempt = 0;
         loop {
             attempt += 1;
+            self.throttle().await;
             let outcome = {
                 let _permit = self
                     .inner
@@ -333,6 +382,7 @@ impl Client {
                     Ok(resp) => {
                         let status = resp.status();
                         let headers = resp.headers().clone();
+                        self.note_rate_limit(&headers);
                         let final_url = resp.url().clone();
                         let bytes = resp
                             .bytes()
@@ -383,8 +433,30 @@ impl Client {
                             attempts: attempt,
                         });
                     }
+                    if String::from_utf8_lossy(&bytes)
+                        .trim_start()
+                        .starts_with('<')
+                    {
+                        // The GitLab API always answers JSON; HTML means a proxy, a login page
+                        // or a non-GitLab server.
+                        return Err(ApiError::Decode {
+                            method: method.to_string(),
+                            url: url.to_string(),
+                            message: format!(
+                                "HTTP {} with an HTML page instead of the GitLab API; is {} the root URL of a GitLab instance?",
+                                status.as_u16(),
+                                self.inner.base.as_str().trim_end_matches('/')
+                            ),
+                        });
+                    }
                     let body = parse_body(&bytes).unwrap_or_else(|_| {
-                        Value::String(String::from_utf8_lossy(&bytes).chars().take(200).collect())
+                        Value::String(
+                            String::from_utf8_lossy(&bytes)
+                                .trim()
+                                .chars()
+                                .take(200)
+                                .collect(),
+                        )
                     });
                     let body = if let Value::String(s) = &body {
                         serde_json::json!({ "message": s })

@@ -1,6 +1,6 @@
 # Plan 0001: gled v1 roadmap
 
-- Status: Approved for implementation (decisions taken with the owner on 2026-10-21)
+- Status: Implemented (M0–M11 done, v0.12.0, 2026-10-22); 1.0.0 is the owner's call
 - Owner: hxmn
 - Binding decisions: [ADR-0002 … ADR-0013](../adrs/README.md)
 - API reference: [docs/reference/gitlab-api.md](../reference/gitlab-api.md)
@@ -473,7 +473,7 @@ The version shown for each milestone is the target. Before 1.0, minor bumps mark
 - [x] M8: Remove (0.9.0)
 - [x] M9: Analysis (0.10.0)
 - [x] M10: glab-like commands (0.11.0)
-- [ ] M11: Hardening and v1 readiness (0.12.0)
+- [x] M11: Hardening and v1 readiness (0.12.0)
 
 ## 7. Deferred (not in v1; each needs its own plan and ADR)
 

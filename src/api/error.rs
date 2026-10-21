@@ -6,23 +6,21 @@ use serde_json::Value;
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error(
-        "{method} {url}: 401 Unauthorized: {message}. The token is invalid, expired or revoked; run `gled auth login`"
+        "{method} {url}: 401 {message}. The token is invalid, expired or revoked; run `gled auth login`"
     )]
     Unauthorized {
         method: String,
         url: String,
         message: String,
     },
-    #[error("{method} {url}: 403 Forbidden: {message}. The token lacks a scope or your role is too low{}", scopes_hint(.scopes))]
+    #[error("{method} {url}: 403 {message}. The token lacks a scope or your role is too low{}", scopes_hint(.scopes))]
     Forbidden {
         method: String,
         url: String,
         message: String,
         scopes: Option<String>,
     },
-    #[error(
-        "{method} {url}: 404 Not Found: {message}. It does not exist or the token cannot see it"
-    )]
+    #[error("{method} {url}: 404 {message}. It does not exist or the token cannot see it")]
     NotFound {
         method: String,
         url: String,
@@ -49,8 +47,8 @@ pub enum ApiError {
         url: String,
         message: String,
         hint: String,
-        #[source]
-        source: reqwest::Error,
+        /// Kept for inspection; deliberately not a `#[source]` (the message already has it).
+        cause: reqwest::Error,
     },
     #[error("{method} {url}: unexpected response: {message}")]
     Decode {
@@ -92,12 +90,13 @@ impl ApiError {
         body: &Value,
         www_authenticate: Option<&str>,
     ) -> Self {
-        let message = error_message(body).unwrap_or_else(|| {
-            status
-                .canonical_reason()
-                .unwrap_or("request failed")
-                .to_string()
-        });
+        let reason = status.canonical_reason().unwrap_or("request failed");
+        let mut message = error_message(body).unwrap_or_else(|| reason.to_string());
+        // GitLab often repeats the status ("404 Project Not Found"); keep only the new part.
+        if let Some(rest) = message.strip_prefix(&format!("{} ", status.as_u16())) {
+            message = rest.to_string();
+        }
+        let message = message.trim().trim_end_matches('.').to_string();
         let (method, url) = (method.to_string(), url.to_string());
         match status {
             StatusCode::UNAUTHORIZED => ApiError::Unauthorized {
@@ -128,6 +127,7 @@ impl ApiError {
     pub fn transport(method: &str, url: &str, err: reqwest::Error) -> Self {
         let chain = error_chain(&err);
         let lower = chain.to_lowercase();
+        let innermost = innermost(&err);
         let hint = if lower.contains("certificate") || lower.contains("unknownissuer") {
             "; the server's TLS certificate is not trusted. Set `gled config set tls.ca_file <pem>` (or SSL_CERT_FILE), or as a last resort tls.insecure=true"
         } else if err.is_timeout() {
@@ -142,9 +142,9 @@ impl ApiError {
         ApiError::Transport {
             method: method.to_string(),
             url: url.to_string(),
-            message: chain,
+            message: innermost,
             hint: hint.to_string(),
-            source: err,
+            cause: err,
         }
     }
 }
@@ -161,6 +161,15 @@ fn scope_from_www_authenticate(h: &str) -> Option<String> {
     let idx = h.find("scope=\"")?;
     let rest = &h[idx + 7..];
     rest.find('"').map(|end| rest[..end].to_string())
+}
+
+/// The deepest cause's message (the useful part of hyper/reqwest error chains).
+fn innermost(err: &dyn std::error::Error) -> String {
+    let mut cur: &dyn std::error::Error = err;
+    while let Some(next) = cur.source() {
+        cur = next;
+    }
+    cur.to_string()
 }
 
 fn error_chain(err: &dyn std::error::Error) -> String {

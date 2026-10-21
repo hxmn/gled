@@ -377,3 +377,36 @@ async fn git_checkout_and_create() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("feat/new"));
     assert!(t.ws().join("mrs/active/9-add-the-new-thing.md").is_file());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn job_log_follow_times_out() {
+    let t = T::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/jobs/43/trace"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/jobs/43"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": 43, "status": "pending"})),
+        )
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    t.gled()
+        .args([
+            "job",
+            "log",
+            "43",
+            "--follow",
+            "--timeout",
+            "1s",
+            "--interval",
+            "1",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("still pending"));
+}

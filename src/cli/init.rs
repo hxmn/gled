@@ -358,7 +358,9 @@ async fn choose_entity(
 ) -> Result<Entity> {
     if let Some(p) = &args.project {
         return Ok(Entity::Project(
-            projects::get(client, p).await.map_err(not_found_hint)?,
+            projects::get(client, p)
+                .await
+                .map_err(|e| not_found_hint(&format!("project {p}"), e))?,
         ));
     }
     if let Some(s) = &args.search {
@@ -366,7 +368,9 @@ async fn choose_entity(
     }
     if let Some(g) = &args.group {
         return Ok(Entity::Group(
-            groups::get(client, g).await.map_err(not_found_hint)?,
+            groups::get(client, g)
+                .await
+                .map_err(|e| not_found_hint(&format!("group {g}"), e))?,
         ));
     }
     if args.instance {
@@ -408,16 +412,20 @@ async fn choose_entity(
             Ok(Entity::Group(
                 groups::get(client, path.trim())
                     .await
-                    .map_err(not_found_hint)?,
+                    .map_err(|e| not_found_hint(&format!("group {}", path.trim()), e))?,
             ))
         }
         _ => Ok(Entity::Instance),
     }
 }
 
-fn not_found_hint(e: ApiError) -> anyhow::Error {
+fn not_found_hint(what: &str, e: ApiError) -> anyhow::Error {
     if e.is_not_found() {
-        anyhow::Error::new(e).context("not found (check the path, or whether the token can see it)")
+        ExitError::new(
+            Exit::Error,
+            format!("{what} not found, or the token cannot see it (use the full path, e.g. group/subgroup/project)"),
+        )
+        .into()
     } else {
         e.into()
     }

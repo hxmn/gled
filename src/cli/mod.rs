@@ -103,22 +103,14 @@ pub enum Command {
     Init(init::InitArgs),
     /// Fetch GitLab data into the workspace (incremental after the first run)
     Pull(pull::PullArgs),
-    /// Send local edits to GitLab (shows a plan and asks first)
-    Push(push::PushArgs),
-    /// Clean up stale CI/CD artifacts or packages on GitLab
-    #[command(subcommand)]
-    Remove(remove::RemoveCmd),
-    /// Run read-only SQL over the workspace database (see docs/schema.md)
-    Sql(sql::SqlArgs),
-    /// Built-in reports over the synced data
-    #[command(subcommand)]
-    Report(report::ReportCmd),
     /// Show local edits, conflicts and remote changes not yet pulled
     Status(status::StatusArgs),
     /// Show field-level changes of local files
     Diff(diff::DiffArgs),
     /// Discard local edits of files (re-render them from the last pull)
     Restore(restore::RestoreArgs),
+    /// Send local edits to GitLab (shows a plan and asks first)
+    Push(push::PushArgs),
     /// Merge request commands
     #[command(subcommand)]
     Mr(mr::MrCmd),
@@ -134,14 +126,22 @@ pub enum Command {
     /// Job logs
     #[command(subcommand)]
     Job(job::JobCmd),
-    /// Diagnose connectivity, TLS, token and workspace problems
-    Doctor(doctor::DoctorArgs),
+    /// Run read-only SQL over the workspace database (see docs/schema.md)
+    Sql(sql::SqlArgs),
+    /// Built-in reports over the synced data
+    #[command(subcommand)]
+    Report(report::ReportCmd),
+    /// Clean up stale CI/CD artifacts or packages on GitLab
+    #[command(subcommand)]
+    Remove(remove::RemoveCmd),
     /// Manage and verify the GitLab token
     #[command(subcommand)]
     Auth(auth::AuthCmd),
     /// Show or change configuration
     #[command(subcommand)]
     Config(config::ConfigCmd),
+    /// Diagnose connectivity, TLS, token and workspace problems
+    Doctor(doctor::DoctorArgs),
     /// Print a shell completion script
     Completions {
         /// Target shell

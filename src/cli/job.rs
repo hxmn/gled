@@ -20,6 +20,9 @@ pub enum JobCmd {
         /// Keep printing new output until the job finishes
         #[arg(short, long)]
         follow: bool,
+        /// With --follow: give up after this long (e.g. 10m); default: wait until the job ends
+        #[arg(long, value_name = "DURATION", requires = "follow")]
+        timeout: Option<String>,
         /// Poll interval for --follow, in seconds
         #[arg(long, default_value_t = 2, hide = true)]
         interval: u64,
@@ -32,8 +35,17 @@ pub fn run(ctx: &Ctx, cmd: JobCmd) -> Result<Exit> {
     let JobCmd::Log {
         id,
         follow,
+        timeout,
         interval,
     } = cmd;
+    let deadline = match timeout {
+        Some(t) => Some(
+            std::time::Instant::now()
+                + crate::config::registry::parse_duration(&t)
+                    .map_err(|e| crate::exit::ExitError::usage(format!("--timeout: {e}")))?,
+        ),
+        None => None,
+    };
     let r = Remote::open(ctx)?;
     let pid = r.local.pid;
     ctx.block_on(async {
@@ -47,11 +59,15 @@ pub fn run(ctx: &Ctx, cmd: JobCmd) -> Result<Exit> {
                 printed = text.len();
             }
             if !follow {
-                break;
+                return anyhow::Ok(Exit::Ok);
             }
             let job = r.client.send(&a::job(pid, id)).await?.body;
-            let status = job.get("status").and_then(Value::as_str).unwrap_or("");
-            if FINISHED.contains(&status) {
+            let status = job
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if FINISHED.contains(&status.as_str()) {
                 // One last read in case output arrived together with the status change.
                 let text = r.client.get_text(&a::job_trace(pid, id)).await?;
                 if text.len() > printed {
@@ -60,11 +76,13 @@ pub fn run(ctx: &Ctx, cmd: JobCmd) -> Result<Exit> {
                         .write_all(&text.as_bytes()[printed..]);
                 }
                 eprintln!("\njob {id}: {status}");
-                break;
+                return anyhow::Ok(Exit::Ok);
+            }
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                eprintln!("\njob {id}: still {status} after --timeout; stopped following");
+                return anyhow::Ok(Exit::Error);
             }
             tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
         }
-        anyhow::Ok(())
-    })?;
-    Ok(Exit::Ok)
+    })
 }

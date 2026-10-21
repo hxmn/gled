@@ -17,6 +17,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0010](0010-m8-remove.md) | M8: remove stale artifacts and packages | Done |
 | [0011](0011-m9-analysis.md) | M9: analysis (sql, reports) | Done |
 | [0012](0012-m10-glab-commands.md) | M10: glab-like commands | Done |
+| [0013](0013-m11-hardening.md) | M11: hardening and v1 readiness | Done |
 
 ## Template
 

@@ -104,8 +104,19 @@ impl Remote {
                 )
             })?;
         let client = session::client(&local.cfg, &target, cred.token)?;
-        let md = ctx.block_on(meta::metadata(&client))?;
-        let version = version::check_supported(&md.version, version::allow_unsupported_from_env())?;
+        let (md, tok) = ctx
+            .block_on(async { tokio::join!(meta::metadata(&client), meta::token_self(&client)) });
+        let version =
+            version::check_supported(&md?.version, version::allow_unsupported_from_env())?;
+        if let Some(t) = tok?
+            && !t.can_write()
+        {
+            return Err(ExitError::new(
+                Exit::Error,
+                "the token is read-only (no `api` scope); create a token with `api` and run `gled auth login`",
+            )
+            .into());
+        }
         Ok(Self {
             local,
             client,

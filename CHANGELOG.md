@@ -6,6 +6,28 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-10-22
+
+### Added
+
+- Adaptive rate limiting: when GitLab reports less than 10% of the rate-limit budget left, gled
+  spreads the remaining requests until the reset. At zero it waits for the reset.
+- `gled job log --follow --timeout DURATION` stops following a job that never finishes (for
+  example, one with no runner available).
+- `gled --agents` writes a complete guide: every command, the file format, the SQL views, exit
+  codes, and a safe testing recipe.
+- A performance baseline (`docs/reference/performance.md`).
+
+### Changed
+
+- `gled --help` lists commands in workflow order.
+- Clearer error messages:
+  - Connection and DNS failures show the root cause once, with a hint.
+  - Non-GitLab or HTML answers say so plainly.
+  - GitLab's repeated status text is dropped.
+  - An unknown project or group names the path.
+  - MR, issue and CI actions with a read-only token fail up front with a clear message.
+
 ## [0.11.0] - 2026-10-22
 
 ### Added
@@ -240,7 +262,8 @@ All notable changes to gled are documented here. The format follows
 - Documented exit codes: 0 ok, 1 error, 2 usage, 3 confirmation required, 4 partial failure,
   5 blocked.
 
-[Unreleased]: https://github.com/hxmn/gled/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/hxmn/gled/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/hxmn/gled/releases/tag/v0.12.0
 [0.11.0]: https://github.com/hxmn/gled/releases/tag/v0.11.0
 [0.10.0]: https://github.com/hxmn/gled/releases/tag/v0.10.0
 [0.9.0]: https://github.com/hxmn/gled/releases/tag/v0.9.0

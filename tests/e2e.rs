@@ -30,11 +30,13 @@ fn e2e_env() -> Option<(String, String)> {
     static SEED: std::sync::Once = std::sync::Once::new();
     SEED.call_once(|| {
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.sh");
-        let st = std::process::Command::new(script)
-            .arg("seed")
-            .status()
-            .unwrap();
-        assert!(st.success(), "seeding failed");
+        for step in ["seed", "runner"] {
+            let st = std::process::Command::new(&script)
+                .arg(step)
+                .status()
+                .unwrap();
+            assert!(st.success(), "e2e-gitlab.sh {step} failed");
+        }
     });
     match (url, token) {
         (Some(u), Some(t)) => Some((u, t)),
@@ -729,7 +731,16 @@ fn actions_logs_and_git() {
         .unwrap()["id"]
         .as_i64()
         .unwrap();
-    let (code, out) = run(&["-C", w, "job", "log", &build.to_string(), "--follow"]);
+    let (code, out) = run(&[
+        "-C",
+        w,
+        "job",
+        "log",
+        &build.to_string(),
+        "--follow",
+        "--timeout",
+        "180s",
+    ]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("Job succeeded"), "{out}");
 
