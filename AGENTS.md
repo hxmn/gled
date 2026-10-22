@@ -71,8 +71,9 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
 8. **Update the user-facing docs** in the same change: `templates/AGENTS.md.tmpl` (whenever
    commands or flags change), `README.md`, and `docs/format.md`, `docs/config.md` and
    `docs/schema.md` when relevant.
-9. **Commit.** Make one local commit on `main` per milestone, or per ad-hoc task, after
-   verification passes, gated as `scripts/check.sh && git commit …`. **Never push.** The owner reviews and pushes. Message format:
+9. **Commit and push.** Make one commit on `main` per milestone, or per ad-hoc task, after
+   verification passes, gated as `scripts/check.sh && git commit …`. Then **push to `origin main`** right away: the owner wants every commit pushed. Each push runs
+   CI, and a version bump also triggers a release. Message format:
    `feat(m3): gled init and doctor (v0.4.0)`, or `fix: … (v0.4.1)`.
 10. **Close out.** Set the plan's status to `Done`, tick the milestone in the roadmap tracker, and
     write a short summary for the owner: what changed, how it was verified, and anything skipped
@@ -126,7 +127,8 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
 - Never print, log, commit or paste tokens. Scrub fixtures captured by `scripts/e2e-gitlab.sh
   capture` (tokens, emails, avatar URLs) before committing them.
 - Don't commit anything under `.gled/`, and don't commit test workspaces.
-- Don't push to any git remote, and don't open PRs, unless the owner asks.
+- Push only to `origin main`, and only after `scripts/check.sh` passes. Never force-push, never
+  rewrite pushed history (no amending pushed commits), and don't open PRs unless the owner asks.
 
 ## Useful commands
 
