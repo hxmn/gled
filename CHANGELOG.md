@@ -6,6 +6,16 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-10-22
+
+### Added
+
+- `gled follow --websocket` (experimental) also listens on GitLab's WebSocket (GraphQL
+  subscriptions over `/-/cable`) and polls as soon as a pipeline or job changes, so CI updates
+  show within seconds even with a long `--interval`. It honours `tls.ca_file` and
+  `tls.insecure`. The header shows `+ws` while connected. Failures fall back to plain polling
+  silently, and reconnects back off.
+
 ## [0.14.0] - 2026-10-22
 
 ### Added

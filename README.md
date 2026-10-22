@@ -128,7 +128,8 @@ MRs, issues, comments, pushes, pipelines, jobs and deployments.
 
 Without a terminal, or with `--json`, it prints one line (or JSON object) per event instead:
 `gled --json follow --only pipeline,job --for 10m | jq …`. Fetched data is written into the
-workspace as it arrives (`--no-write` turns that off).
+workspace as it arrives (`--no-write` turns that off). `--websocket` (experimental) adds GitLab's
+WebSocket subscriptions, so pipeline and job changes show within seconds.
 
 ## Safety
 

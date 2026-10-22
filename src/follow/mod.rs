@@ -7,6 +7,7 @@ pub mod engine;
 pub mod joblog;
 pub mod plain;
 pub mod tui;
+pub mod ws;
 
 use std::collections::BTreeSet;
 

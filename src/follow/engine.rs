@@ -139,7 +139,7 @@ pub struct Engine {
     last_materialize: Option<Instant>,
     mine: HashSet<(u64, Kind, i64)>,
     watched: HashMap<i64, JoinHandle<()>>,
-    websocket: bool,
+    websocket: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// `(kind, iid)` of MRs/issues where `me` is author, assignee or reviewer.
@@ -223,12 +223,13 @@ impl Engine {
             last_materialize: None,
             mine,
             watched: HashMap::new(),
-            websocket: false,
+            websocket: None,
         }
     }
 
-    pub fn set_websocket(&mut self, on: bool) {
-        self.websocket = on;
+    /// Report this WebSocket connection state in [`Status`].
+    pub fn set_websocket(&mut self, connected: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.websocket = Some(connected);
     }
 
     fn target(&self, pid: u64) -> Option<&Target> {
@@ -258,7 +259,10 @@ impl Engine {
                 polled: 0,
                 active_pipelines: self.active.len(),
                 last_error,
-                websocket: self.websocket,
+                websocket: self
+                    .websocket
+                    .as_ref()
+                    .is_some_and(|w| w.load(std::sync::atomic::Ordering::Relaxed)),
             };
             if tx.send(Msg::Status(status)).await.is_err() {
                 break;

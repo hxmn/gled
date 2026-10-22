@@ -183,3 +183,46 @@ fn rejects_bad_flags() {
         gled(cfg.path()).args(args).assert().code(2);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn group_root_uses_the_instance_feed() {
+    let server = mock_gitlab_with(mount).await;
+    let (cfg, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // A group root with one initialized child (fixture project 1) in `web/`.
+    let root = gled::workspace::create(dir.path(), gled::workspace::Kind::Group).unwrap();
+    let target = gled::session::Target::from_url(&server.uri()).unwrap();
+    target.save_to(&root).unwrap();
+    let store = root.store().unwrap();
+    store.meta_set("group_id", "2").unwrap();
+    store.meta_set("group_path", "gled-e2e").unwrap();
+    store
+        .cred_set(&target.host, target.display_url(), "db", Some("glpat-good"))
+        .unwrap();
+    store.index_upsert(&fixture("project.json"), "web").unwrap();
+    fixture_workspace(&dir.path().join("web"), &server.uri());
+
+    let events = follow(
+        cfg.path(),
+        dir.path(),
+        &["--no-write", "--only", "push,mr,comment,issue"],
+    );
+    assert!(!events.is_empty());
+    let feed: HashSet<i64> = events
+        .iter()
+        .filter_map(|e| e["key"].as_str()?.strip_prefix("ev:")?.parse().ok())
+        .collect();
+    let scope_all: HashSet<i64> = fixture("events_scope_all.json")
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        .collect();
+    assert!(
+        feed.is_subset(&scope_all),
+        "group roots read GET /events?scope=all"
+    );
+    assert!(
+        events.iter().all(|e| e["project"] == "gled-e2e/web"),
+        "full paths in group scope"
+    );
+}

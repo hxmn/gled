@@ -792,6 +792,18 @@ fn actions_logs_and_git() {
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
 fn follow_sees_a_pipeline_finish() {
+    follow_pipeline(&["--interval", "2s"], 200);
+}
+
+/// With a 60 s interval only WebSocket wake-ups can show the pipeline finishing within 45 s.
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn follow_websocket_wakes_up() {
+    follow_pipeline(&["--interval", "60s", "--websocket"], 45);
+}
+
+/// Follow in the background, start a pipeline, and expect its success within `limit` seconds.
+fn follow_pipeline(extra: &[&str], limit: u64) {
     use std::io::BufRead;
     let Some((url, token)) = e2e_env() else {
         return;
@@ -842,16 +854,8 @@ fn follow_sees_a_pipeline_finish() {
         .env("NO_COLOR", "1")
         .arg("-C")
         .arg(&w)
-        .args([
-            "follow",
-            "--json",
-            "--interval",
-            "2s",
-            "--since",
-            "1m",
-            "--for",
-            "240s",
-        ])
+        .args(["follow", "--json", "--since", "1m", "--for", "240s"])
+        .args(extra)
         .args(["--only", "pipeline,job", "--no-write"])
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -876,7 +880,7 @@ fn follow_sees_a_pipeline_finish() {
         .as_i64()
         .unwrap();
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(200);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(limit);
     let mut seen = Vec::new();
     let mut job_ok = false;
     let finished = loop {

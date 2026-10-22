@@ -68,8 +68,10 @@ Every action is recorded in the oplog and refreshes the item, as the CLI actions
     active pipelines.
 - **Instance scope:** `GET /events?scope=all` plus round-robin pipelines. "Instance" means
   everything the token can see.
-- **`--websocket` (experimental).** It subscribes to `ciPipelineStatusesUpdated(projectFullPath)`
-  (18.6+) and `ciJobStatusUpdated(jobId)` (18.1+). These messages are only *wake-up signals*: they
+- **`--websocket` (experimental).** It subscribes, per project (up to 25), to
+  `ciPipelineStatusesUpdated(projectId)` and `ciJobProcessed(projectId)` (both take a global ID
+  such as `gid://gitlab/Project/1`; verified on 18.11 by introspection and the e2e suite). These
+  messages are only *wake-up signals*: they
   trigger an immediate REST fetch of that pipeline or job, so the data path is the same either way.
   Any failure falls back to polling silently.
 

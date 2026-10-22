@@ -1,6 +1,8 @@
 //! `gled follow`: live activity of the workspace's project, group or instance (plan 0015).
 
 use std::io::IsTerminal;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -15,7 +17,7 @@ use crate::config::Config;
 use crate::config::registry::parse_duration;
 use crate::exit::{Exit, ExitError};
 use crate::follow::engine::{self, Engine, Msg, Target};
-use crate::follow::{Filters, parse_kinds, plain, tui};
+use crate::follow::{Filters, parse_kinds, plain, tui, ws};
 use crate::session;
 use crate::workspace::{self, Kind as WsKind};
 
@@ -56,6 +58,11 @@ pub struct FollowArgs {
     /// TUI: ASCII glyphs and borders (default when the locale is not UTF-8)
     #[arg(long)]
     pub ascii: bool,
+
+    /// Experimental: also listen on GitLab's WebSocket (GraphQL subscriptions) and poll as soon
+    /// as a pipeline or job changes; falls back to polling silently
+    #[arg(long)]
+    pub websocket: bool,
 }
 
 fn duration(flag: &str, s: &str) -> Result<Duration> {
@@ -101,6 +108,13 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
             )
         })?;
     let me = session::username(&chain, &target.host);
+    let ws_cfg = args.websocket.then(|| ws::Config {
+        base: target.base_url.clone(),
+        token: cred.token.clone(),
+        project_ids: Vec::new(),
+        ca_file: cfg.path("tls.ca_file"),
+        insecure: cfg.bool("tls.insecure"),
+    });
     let client = session::client(&cfg, &target, cred.token)?;
     let targets = targets(&ws)?;
     if targets.is_empty() {
@@ -161,10 +175,20 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
         version::check_supported(&md.version, version::allow_unsupported_from_env())?;
         let (tx, mut rx) = mpsc::channel(64);
         let (cmd_tx, cmd_rx) = mpsc::channel(8);
-        let engine = tokio::spawn(Engine::new(client, cfg, targets).run(tx, Some(cmd_rx)));
+        let mut eng = Engine::new(client, cfg, targets.clone());
+        let ws_task = ws_cfg.map(|mut w| {
+            w.project_ids = targets.iter().map(|t| t.id).collect();
+            let connected = Arc::new(AtomicBool::new(false));
+            eng.set_websocket(connected.clone());
+            tokio::spawn(ws::run(w, cmd_tx.clone(), connected))
+        });
+        let engine = tokio::spawn(eng.run(tx, Some(cmd_rx)));
         if let Some(setup) = setup {
             let app = tui::App::new(setup, filters);
             let result = tui::run(app, rx, cmd_tx.clone(), stop_after).await;
+            if let Some(t) = &ws_task {
+                t.abort();
+            }
             shutdown(cmd_tx, engine).await;
             return result.map(|()| Exit::Ok);
         }
@@ -176,6 +200,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
         };
         tokio::pin!(stop);
         let mut last_error: Option<String> = None;
+        let mut websocket = false;
         loop {
             tokio::select! {
                 _ = &mut stop => break,
@@ -189,6 +214,10 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
                         }
                     }
                     Some(Msg::Status(s)) => {
+                        if s.websocket != websocket {
+                            websocket = s.websocket;
+                            tracing::info!("websocket {}", if websocket { "connected" } else { "disconnected" });
+                        }
                         if s.last_error != last_error {
                             if let (Some(e), false) = (&s.last_error, quiet) {
                                 eprintln!("warning: {e}");
@@ -202,6 +231,9 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
             }
         }
         drop(rx);
+        if let Some(t) = &ws_task {
+                t.abort();
+            }
         shutdown(cmd_tx, engine).await;
         anyhow::Ok(Exit::Ok)
     })

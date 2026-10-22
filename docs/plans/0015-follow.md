@@ -1,6 +1,6 @@
 # Plan 0015: `gled follow`, the live activity monitor
 
-- Status: In progress
+- Status: Done (0.13.0–0.15.0, 2026-10-22)
 - Milestone: ad hoc (feature)
 - Target versions: 0.13.0 (engine and line/NDJSON output), 0.14.0 (TUI), 0.15.0 (opt-in WebSocket)
 - Related ADRs: ADR-0016 (design decisions), ADR-0009 (confirmations), ADR-0015 (discussions)
@@ -208,7 +208,15 @@ gled follow [--interval 5s] [--since 1h] [--only KINDS | --hide KINDS] [--mine] 
 
 ## Acceptance criteria
 
-- [ ] `scripts/check.sh` and the e2e suite pass. The snapshots are reviewed.
-- [ ] The TUI is usable at 80×24 (the log panel collapses to the stream only below 20 rows).
-- [ ] Every server-changing key asks first and is logged in the oplog.
-- [ ] Docs updated: README, AGENTS template, changelog.
+- [x] `scripts/check.sh` and the e2e suite pass. The snapshots are reviewed.
+- [x] The TUI is usable at 80×24 (the log panel collapses to the stream only below 20 rows).
+- [x] Every server-changing key asks first and is logged in the oplog.
+- [x] Docs updated: README, AGENTS template, changelog.
+
+## Outcome
+
+- The runner's timestamped trace format breaks lines after `\r`: section markers end in `\r\n`
+  and the header follows as a `+` continuation line. The parser joins continuations before
+  stripping `\r` (`joblog::tests::runner_timestamped_sections`).
+- `--websocket` wake-ups are verified by `e2e::follow_websocket_wakes_up`: with `--interval 60s`
+  the finished pipeline shows within seconds, and without the flag it does not show within 45 s.
