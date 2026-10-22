@@ -1,0 +1,16 @@
+---
+source: src/follow/tui/tests.rs
+expression: "render(&mut a, 80, 12)"
+---
+" gled follow - acme (group, 3 projects) - gitlab~ * live 5s   42 req   14:02:31 "
+" 1*MR  2*Issue  3*Comment  4*Pipeline  5*Job  6*Push  7*Deploy  8*Other  @mine  "
+"+ Activity -------------------------------------------------------- 7 - ^ live +"
+"| 14:02:29 x job      web test:unit #9123 failed - main - 2m13s           [ad] |"
+"| 14:02:20 > pipeline web #812 running - feat/login - 4/9 jobs            [as] |"
+"| 14:02:11 > job      web build #9124 running - feat/login - 0m41s        [aa] |"
+"| 14:01:58 " comment  web !45 bob: Should this be async?                       |"
+"| 14:01:40 + mr       web !44 merged by carol into main                        |"
+"| 14:01:02 ^ push     web alice pushed 3 commits to feat/login: "Add login fo~ |"
+"| 14:00:33 * issue    web #77 opened by dave: Broken link on install page      |"
+"+------------------------------------------------------------------------------+"
+" Space jump  Enter log  o browser  r retry  x cancel  R run  ? help             "

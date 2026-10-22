@@ -73,7 +73,7 @@ pub enum Msg {
 }
 
 /// Server-changing requests from the TUI (ADR-0016 "full actions"; confirmed by the UI).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionReq {
     RetryJob(u64, i64),
     CancelJob(u64, i64),
@@ -101,7 +101,7 @@ pub enum ActionReq {
 }
 
 /// Commands from the UI.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     WatchJob {
         project_id: u64,

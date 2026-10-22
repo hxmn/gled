@@ -4,7 +4,9 @@
 //! TUI, or streamed as lines/NDJSON without a terminal.
 
 pub mod engine;
+pub mod joblog;
 pub mod plain;
+pub mod tui;
 
 use std::collections::BTreeSet;
 

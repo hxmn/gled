@@ -102,6 +102,34 @@ gled report ci --ref main --since 30d
 gled remove artifacts --older-than 30d --dry-run
 ```
 
+## Live monitor
+
+`gled follow` in a project, group or instance workspace opens a live view of what happens there:
+MRs, issues, comments, pushes, pipelines, jobs and deployments.
+
+```
+ gled follow · acme (group, 12 projects) · gitlab.example.com       ● live 5s   412/2000   14:02:31
+ 1●MR  2●Issue  3●Comment  4●Pipeline  5●Job  6●Push  7●Deploy  8●Other  @mine            ✗ 3
+╭ Activity ──────────────────────────────────────────────────────────────────── 342 · ⇡ live ╮
+│ 14:02:29 ✗ job      web  test:unit #9123 failed · main · 2m13s                        [ad] │
+│ 14:02:20 ◐ pipeline web  #812 running · feat/login · 4/9 jobs                         [as] │
+│ 14:01:58 » comment  api  !45 bob: Should this be async?                                    │
+```
+
+| Keys | |
+|---|---|
+| `j` `k` `g` `G` | Move; `g` returns to the live top |
+| `1`–`8`, `0`, `@`, `/` | Toggle kinds, show all, only mine, search |
+| `Space` + label, `Enter` | Open a job log (or a pipeline's jobs, an MR's details) |
+| `r` `x` `a` `u` `M` `c` `R` | Retry, cancel, approve, unapprove, merge, comment, run a pipeline (each asks first) |
+| `o` `y` | Open in the browser, copy the URL |
+| `Tab`, `[` `]`, `Enter`, `z` | Log panel: focus, switch tabs, fold a section, zoom |
+| `p` `t` `b` `?` `q` | Pause, relative times, bell, all keys, quit |
+
+Without a terminal, or with `--json`, it prints one line (or JSON object) per event instead:
+`gled --json follow --only pipeline,job --for 10m | jq …`. Fetched data is written into the
+workspace as it arrives (`--no-write` turns that off).
+
 ## Safety
 
 - **Confirmation.** Everything that changes GitLab shows what it will do and asks first. Scripts

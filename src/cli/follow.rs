@@ -1,5 +1,6 @@
 //! `gled follow`: live activity of the workspace's project, group or instance (plan 0015).
 
+use std::io::IsTerminal;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -14,7 +15,7 @@ use crate::config::Config;
 use crate::config::registry::parse_duration;
 use crate::exit::{Exit, ExitError};
 use crate::follow::engine::{self, Engine, Msg, Target};
-use crate::follow::{Filters, parse_kinds, plain};
+use crate::follow::{Filters, parse_kinds, plain, tui};
 use crate::session;
 use crate::workspace::{self, Kind as WsKind};
 
@@ -47,6 +48,14 @@ pub struct FollowArgs {
     /// Do not write fetched data into the workspace
     #[arg(long)]
     pub no_write: bool,
+
+    /// TUI: don't ring the terminal bell on failures (toggle with `b`)
+    #[arg(long)]
+    pub no_bell: bool,
+
+    /// TUI: ASCII glyphs and borders (default when the locale is not UTF-8)
+    #[arg(long)]
+    pub ascii: bool,
 }
 
 fn duration(flag: &str, s: &str) -> Result<Duration> {
@@ -117,6 +126,35 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
     };
     let json = ctx.out.json;
     let quiet = ctx.global.quiet;
+    let interactive = !json && std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
+    let setup = interactive.then(|| tui::Setup {
+        title: match ws.kind {
+            WsKind::Project => targets[0].path.clone(),
+            kind => {
+                let name = chain_name(&ws).unwrap_or_else(|| target.host.clone());
+                format!("{name} ({kind}, {} projects)", targets.len())
+            }
+        },
+        host: target.host.clone(),
+        interval,
+        project_scope: ws.kind == WsKind::Project,
+        prefix: (ws.kind == WsKind::Group)
+            .then(|| chain_name(&ws))
+            .flatten(),
+        roots: targets
+            .iter()
+            .filter_map(|t| Some((t.id, t.root.clone()?)))
+            .collect(),
+        default_branches: targets
+            .iter()
+            .filter_map(|t| Some((t.id, default_branch(t.root.as_ref()?)?)))
+            .collect(),
+        theme: tui::theme::Theme {
+            color: ctx.out.color,
+            ascii: args.ascii || !tui::theme::utf8_locale(),
+        },
+        bell: !args.no_bell,
+    });
 
     ctx.block_on(async move {
         let md = meta::metadata(&client).await?;
@@ -124,6 +162,12 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
         let (tx, mut rx) = mpsc::channel(64);
         let (cmd_tx, cmd_rx) = mpsc::channel(8);
         let engine = tokio::spawn(Engine::new(client, cfg, targets).run(tx, Some(cmd_rx)));
+        if let Some(setup) = setup {
+            let app = tui::App::new(setup, filters);
+            let result = tui::run(app, rx, cmd_tx.clone(), stop_after).await;
+            shutdown(cmd_tx, engine).await;
+            return result.map(|()| Exit::Ok);
+        }
         let stop = async {
             match stop_after {
                 Some(d) => tokio::time::sleep(d).await,
@@ -157,15 +201,33 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
                 },
             }
         }
-        // Let the engine write pending files; don't hang on a slow GitLab.
-        let _ = cmd_tx.send(engine::Command::Shutdown).await;
         drop(rx);
-        let abort = engine.abort_handle();
-        if tokio::time::timeout(Duration::from_secs(30), engine).await.is_err() {
-            abort.abort();
-        }
+        shutdown(cmd_tx, engine).await;
         anyhow::Ok(Exit::Ok)
     })
+}
+
+/// Let the engine write pending files; don't hang on a slow GitLab.
+async fn shutdown(cmds: mpsc::Sender<engine::Command>, engine: tokio::task::JoinHandle<()>) {
+    let _ = cmds.send(engine::Command::Shutdown).await;
+    let abort = engine.abort_handle();
+    if tokio::time::timeout(Duration::from_secs(30), engine)
+        .await
+        .is_err()
+    {
+        abort.abort();
+    }
+}
+
+/// The group path of a group root.
+fn chain_name(ws: &workspace::Workspace) -> Option<String> {
+    ws.store().ok()?.meta_get("group_path").ok()?
+}
+
+fn default_branch(root: &std::path::Path) -> Option<String> {
+    let store = crate::store::Store::open(&root.join(".gled/gled.db")).ok()?;
+    let raw = store.project_raw().ok()??;
+    raw.get("default_branch")?.as_str().map(str::to_string)
 }
 
 /// The projects to watch: this project, or the initialized children of a group/instance root.

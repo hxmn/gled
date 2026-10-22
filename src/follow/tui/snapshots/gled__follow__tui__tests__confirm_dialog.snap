@@ -1,0 +1,20 @@
+---
+source: src/follow/tui/tests.rs
+expression: "render(&mut a, 100, 16)"
+---
+" gled follow · acme (group, 3 projects) · gitlab.example.com          ● live 5s   42 req   14:02:31 "
+" 1●MR  2●Issue  3●Comment  4●Pipeline  5●Job  6●Push  7●Deploy  8●Other  @mine                      "
+"╭ Activity ──────────────────────────────────────────────────────────────────────────── 7 · ⇡ live ╮"
+"│ 14:02:29 ✗ job      web test:unit #9123 failed · main · 2m13s                               [ad] │"
+"│ 14:02:20 ◐ p╭ Retry job test:unit #9123? ──────────────────────────────────────────╮        [as] │"
+"│ 14:02:11 ▶ j│                                                                      │        [aa] │"
+"│ 14:01:58 » c│ test:unit #9123 failed · main · 2m13s                                │             │"
+"│ 14:01:40 ✓ m│ acme/web                                                             │             │"
+"│ 14:01:02 ↑ p│                                                                      │             │"
+"│ 14:00:33 ● i│ y confirm  Esc cancel                                                │             │"
+"│             ╰──────────────────────────────────────────────────────────────────────╯             │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" ␣ jump  ⏎ log  o browser  r retry  x cancel  R run  1-8 filter  @ mine  / search  p pause  ? help  "

@@ -45,11 +45,11 @@ or NDJSON with `--json`.
   An MR or issue gets one row per discrete event (opened, merged, closed, approved, comment).
 
 **Stream position.** The stream follows the newest event (`⇡ live`) until you scroll away. While
-scrolled away it shows `⇡ 5 new · G to follow`.
+scrolled away it shows `⇡ 5 new · g to follow`.
 
 **Without colour.** `NO_COLOR` gives a monochrome theme: bold for failures, reverse video for the
-selection. A non-UTF-8 locale (or `--ascii`) switches glyphs and borders to ASCII: `x`, `ok`, `>`,
-`+-|`.
+selection. A non-UTF-8 locale (or `--ascii`) switches glyphs and borders to ASCII: `x` failed, `+` ok,
+`>` running, `.` pending, `-` canceled, and `+-|` borders.
 
 ## Keymap
 
@@ -167,12 +167,12 @@ gled follow [--interval 5s] [--since 1h] [--only KINDS | --hide KINDS] [--mine] 
 
 - `src/follow/mod.rs`: `FollowEvent`, `Kind`, `State`, `Filters`, `Scope`.
 - `src/follow/engine.rs`: scheduler, sources, normalizer, persistence.
-- `src/follow/actions.rs`: action requests from the UI, the oplog, refresh.
 - `src/follow/joblog.rs`: trace parsing into sections and lines, and tab state.
 - `src/follow/plain.rs`: line and NDJSON output.
 - `src/follow/ws.rs`: opt-in ActionCable client.
-- `src/follow/tui/{app.rs,keys.rs,ui.rs,theme.rs,labels.rs,popup.rs}`: TEA app state, key handling,
-  rendering.
+- `src/follow/tui/{app.rs,ui.rs,theme.rs,labels.rs}`: TEA app state and key handling (including
+  popups), rendering, theme, jump labels. Actions run in the engine (`engine::ActionReq`), which
+  writes the oplog and refreshes the item.
 - `src/cli/follow.rs`: flags and the TTY/non-TTY decision.
 
 ## Steps and commits

@@ -6,6 +6,31 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-10-22
+
+### Added
+
+- `gled follow` opens an interactive monitor on a terminal (lazygit-style keys, `?` lists them
+  all; plan 0015):
+  - A live activity stream with filter chips (`1`–`8`, `0`), `@` for events involving you,
+    incremental `/` search, pause (`p`) and relative times (`t`). Job and pipeline rows update in
+    place.
+  - Jump labels: every job and pipeline row has a stable two-letter label, and `Space` plus the
+    label opens it.
+  - Job logs in a bottom panel with tabs, foldable sections with durations, follow mode, search
+    (`/`, `n`, `N`), runner timestamps (`s`), zoom (`z`) and resizing (`+`, `-`).
+  - Actions, each confirmed first and recorded in the oplog: retry or cancel a job or pipeline,
+    approve or unapprove, merge (with squash and delete-branch toggles), comment, and run a
+    pipeline with variables. `o` opens the browser and `y` copies the URL (OSC 52).
+  - Failures show in red, count in the header and ring the bell (`b`, `--no-bell`).
+  - `NO_COLOR` / `--color never` give a monochrome theme; `--ascii` (or a non-UTF-8 locale) uses
+    ASCII glyphs and borders.
+- The line/NDJSON output stays the default without a terminal or with `--json`.
+
+### Fixed
+
+- `gled follow`: events of one poll are shown in time order across sources.
+
 ## [0.13.0] - 2026-10-22
 
 ### Added
