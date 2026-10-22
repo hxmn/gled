@@ -130,6 +130,9 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
 
 ## Useful commands
 
+`make help` lists shortcuts for the commands below: `build`, `install`, `run ARGS=…`, `test`,
+`lint`, `fmt`, `check`, `e2e`, `e2e-stop` and `clean`.
+
 ```sh
 cargo run -- --help                    # CLI help
 cargo run -- --changelog               # changelog for the current version

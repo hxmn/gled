@@ -134,6 +134,17 @@ Codex and others how to drive and test gled safely.
 
 ## Development
 
+```sh
+make help      # list targets
+make build     # release binary in target/release/gled
+make install   # install into ~/.cargo/bin (PREFIX=/usr/local for /usr/local/bin)
+make run ARGS="status --offline"
+make test      # offline test suite
+make lint      # rustfmt check + clippy -D warnings
+make check     # the full pre-commit gate (scripts/check.sh)
+make e2e       # end-to-end tests against a throwaway GitLab in Docker
+```
+
 Conventions are in [AGENTS.md](AGENTS.md), decisions in [docs/adrs](docs/adrs/README.md), plans in
 [docs/plans](docs/plans/README.md), the GitLab API notes in [docs/reference](docs/reference/), and
 the performance baseline in
