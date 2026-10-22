@@ -73,8 +73,13 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
    `docs/schema.md` when relevant.
 9. **Commit and push.** Make one commit on `main` per milestone, or per ad-hoc task, after
    verification passes, gated as `scripts/check.sh && git commit …`. Then **push to `origin main`** right away: the owner wants every commit pushed. Each push runs
-   CI, and a version bump also triggers a release. Message format:
-   `feat(m3): gled init and doctor (v0.4.0)`, or `fix: … (v0.4.1)`.
+   CI, and a version bump also triggers a release. Messages follow
+   [Conventional Commits](https://www.conventionalcommits.org/). The type and scope describe the
+   actual change, not the plan or milestone that produced it: never `feat(m3): …`. Use a scope
+   such as `cli`, `config`, `auth`, `api`, `init`, `pull`, `files`, `merge`, `push`, `remove`,
+   `report` or `mr`, and append the new version when it was bumped. For example:
+   `feat(init): gled init for groups and instances (v0.4.0)`, `fix(pull): keep watermark on
+   partial failure (v0.5.1)`, `docs: …`, `chore: …`.
 10. **Close out.** Set the plan's status to `Done`, tick the milestone in the roadmap tracker, and
     write a short summary for the owner: what changed, how it was verified, and anything skipped
     or worth following up.
@@ -127,8 +132,9 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
 - Never print, log, commit or paste tokens. Scrub fixtures captured by `scripts/e2e-gitlab.sh
   capture` (tokens, emails, avatar URLs) before committing them.
 - Don't commit anything under `.gled/`, and don't commit test workspaces.
-- Push only to `origin main`, and only after `scripts/check.sh` passes. Never force-push, never
-  rewrite pushed history (no amending pushed commits), and don't open PRs unless the owner asks.
+- Push only to `origin main`, and only after `scripts/check.sh` passes. Never force-push or rewrite
+  pushed history (no amending pushed commits) unless the owner explicitly asks for it. Don't open
+  PRs unless the owner asks.
 
 ## Useful commands
 
