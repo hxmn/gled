@@ -6,6 +6,38 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-10-22
+
+### Added
+
+- `gled list RESOURCE` (alias `gled ls`) lists any mirrored resource (ADR-0017, plan 0016):
+  - Resources: mrs, issues, comments, pipelines, jobs, artifacts, packages, deployments,
+    environments, schedules, variables (names only), branches, tags, releases, labels,
+    milestones, members, wiki and projects. Each has singular and short aliases (`mr`, `pl`,
+    `pkg`, `envs`, …). `gled list` alone shows every resource with its row count.
+  - Filters: `--state`, `--status`, `--author`, `--assignee`, `--reviewer`, `--label`,
+    `--ref GLOB`, `--name TEXT`, `--since`, `--older-than`, `--larger-than` and
+    `--smaller-than`.
+    - `--where 'COLUMN OP VALUE'` works on any column, with `= != > >= < <= ~ !~`. Values are
+      typed by the column: sizes such as `10MiB`, durations, and dates or `7d` for times.
+    - A flag that doesn't apply to a resource says which resources it works with.
+  - Sorting: `--sort KEY[:asc|desc],…` (multi-key, nulls last) and `--reverse`, then `--limit N`
+    or `--all`.
+  - Output: per-resource default columns, `--columns a,b` or `+c`, and `--format table|csv|json`
+    (`--json` gives an array with every column).
+  - Group and instance roots aggregate their projects, with a `project` column.
+  - `--remote` lists live from GitLab without touching the workspace. Objects are loaded into an
+    in-memory DB, so columns and filters match the local listing. `--remote-max` caps the fetch
+    (newest first).
+
+### Changed
+
+- `gled mr list`, `issue list` and `pipeline list` are now shortcuts for `gled list
+  mrs|issues|pipelines`.
+  - They keep their defaults and their JSON fields, which are now a superset of the old ones.
+  - They gain sorting, the new filters, `--remote` and group-root support.
+  - `pipeline list` shows 50 rows by default instead of 30.
+
 ## [0.15.0] - 2026-10-22
 
 ### Added

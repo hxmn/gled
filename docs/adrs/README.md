@@ -22,6 +22,7 @@ ADR that supersedes the old one and set the old one's status to `Superseded by A
 | [0014](0014-bearer-token-header.md) | Send the token as `Authorization: Bearer` (amends 0005) | Accepted |
 | [0015](0015-discussion-sync.md) | How discussions are kept in sync (refines 0008) | Accepted |
 | [0016](0016-follow-live-monitor.md) | `gled follow`, a live activity monitor | Accepted |
+| [0017](0017-unified-list-command.md) | A unified `gled list` command | Accepted |
 
 ## Template
 

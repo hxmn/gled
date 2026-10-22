@@ -169,7 +169,10 @@ removed. **Lines starting with `/` run as quick actions.**
   - 19.2+: `GET …/pipelines/:pid/trigger_jobs`.
   - Before 19.2: `…/bridges` (deprecated in 19.2).
 - Project jobs: `GET /projects/:id/jobs` has no time filter (keyset, id desc). Prefer jobs per
-  changed pipeline.
+  changed pipeline. `gled list jobs|artifacts --remote` uses it, capped by `--remote-max`. Each
+  job embeds `pipeline` (`id`, `project_id`, `ref`, `sha`, `status`). `scope[]=STATUS`
+  filters, and repeated `scope[]` keys mean several statuses; gled sends one and filters the
+  rest locally.
 - Job JSON carries artifact metadata: `artifacts[]` (`file_type`, `size`, `filename`,
   `file_format`), `artifacts_file`, `artifacts_expire_at`, `archived`, `erased_at`.
 

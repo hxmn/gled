@@ -138,6 +138,12 @@ pub fn pipelines(pid: u64, updated_after: Option<&str>, child: bool) -> Request 
     r
 }
 
+/// All jobs of a project, newest first (`gled list --remote`). Pass `scope[]` for one status.
+/// <https://docs.gitlab.com/api/jobs/#list-project-jobs>
+pub fn project_jobs(pid: u64) -> Request {
+    Request::get(p(pid, "jobs"))
+}
+
 /// <https://docs.gitlab.com/api/pipelines/#retrieve-a-single-pipeline>
 pub fn pipeline(pid: u64, id: i64) -> Request {
     Request::get(p(pid, &format!("pipelines/{id}")))

@@ -75,6 +75,20 @@ impl Store {
         })
     }
 
+    /// A migrated, throw-away in-memory DB (`gled list --remote`).
+    pub fn in_memory() -> Result<Self> {
+        let path = Path::new(":memory:");
+        let mut conn = Connection::open_in_memory().map_err(|source| StoreError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        migrate(&mut conn, path)?;
+        Ok(Self {
+            conn,
+            path: path.to_path_buf(),
+        })
+    }
+
     /// Open read-only, without migrating (for `gled sql` and status checks).
     pub fn open_read_only(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(

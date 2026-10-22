@@ -9,6 +9,7 @@ mod follow;
 mod init;
 mod issue;
 mod job;
+mod list;
 mod mr;
 mod pipeline;
 mod project;
@@ -114,6 +115,9 @@ pub enum Command {
     Push(push::PushArgs),
     /// Watch live activity: MRs, issues, comments, pushes, pipelines, jobs and deployments
     Follow(follow::FollowArgs),
+    /// List MRs, issues, pipelines, jobs, artifacts, packages, branches, … with filters and sorting
+    #[command(visible_alias = "ls")]
+    List(list::ListArgs),
     /// Merge request commands
     #[command(subcommand)]
     Mr(mr::MrCmd),
@@ -248,6 +252,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
         Some(Command::Status(args)) => status::run(&ctx, args),
         Some(Command::Diff(args)) => diff::run(&ctx, args),
         Some(Command::Restore(args)) => restore::run(&ctx, args),
+        Some(Command::List(args)) => list::run(&ctx, args),
         Some(Command::Mr(cmd)) => mr::run(&ctx, cmd),
         Some(Command::Issue(cmd)) => issue::run(&ctx, cmd),
         Some(Command::Pipeline(cmd)) => pipeline::run(&ctx, cmd),

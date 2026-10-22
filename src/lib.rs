@@ -15,6 +15,7 @@ pub mod files;
 pub mod follow;
 pub mod git;
 pub mod init;
+pub mod list;
 pub mod logging;
 pub mod merge;
 pub mod meta;

@@ -79,6 +79,7 @@ project.
 | `gled status [--offline] [--exit-code]` | `M` modified, `A` new, `D` deleted, `C` conflict, `!` invalid; plus remote changes not pulled yet |
 | `gled diff [PATH…]`, `gled restore PATH…` | Field-level diff; discard local edits |
 | `gled push [PATH…] [--dry-run] [--yes] [--allow-merge] [--allow-delete]` | Send edits. Plan first, freshness checks, never duplicates comments on re-run. |
+| `gled list RESOURCE` (`gled ls`) | List mrs, issues, comments, pipelines, jobs, artifacts, packages, deployments, environments, schedules, variables, branches, tags, releases, labels, milestones, members, wiki or projects, with filters, `--sort` and `--columns`; `--remote` asks GitLab live |
 | `gled mr list\|view\|new\|create\|checkout\|approve\|unapprove\|merge\|rebase\|comment\|close\|reopen` | Merge requests |
 | `gled issue list\|view\|new\|comment\|close\|reopen` | Issues |
 | `gled pipeline list\|view`, `gled ci run\|retry\|cancel`, `gled job log [--follow]` | CI/CD |
@@ -93,6 +94,11 @@ Examples:
 
 ```sh
 gled mr list --state all --label backend
+gled ls                                              # every resource with its row count
+gled ls jobs --status failed --ref 'release/*' --since 7d
+gled ls artifacts --larger-than 50MiB --sort size:desc --columns +expire_at
+gled ls mrs --reviewer alice --where 'detailed_merge_status=mergeable'
+gled ls pipelines --remote --status running          # live from GitLab, nothing stored
 gled mr approve 12 && gled mr merge 12 --squash
 gled ci run --ref main --var DEPLOY=1 && gled job log 345 --follow
 gled follow --only pipeline,job --mine

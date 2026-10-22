@@ -910,3 +910,77 @@ fn follow_pipeline(extra: &[&str], limit: u64) {
         "expected live transitions before success; saw {seen:#?}"
     );
 }
+
+/// After a pull, local and `--remote` listings agree (ADR-0017).
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn list_local_matches_remote() {
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let _serial = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let run = |args: &[&str]| -> (Option<i32>, String) {
+        let out = common::gled(&cfg)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("--no-input")
+            .args(args)
+            .write_stdin(format!("{token}\n"))
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let (code, out) = run(&[
+        "init",
+        "web",
+        "--url",
+        &url,
+        "--token-stdin",
+        "--project",
+        "gled-e2e/web",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let ids = |extra: &[&str], what: &str| -> Vec<serde_json::Value> {
+        let mut args = vec![
+            "-C",
+            "web",
+            "--json",
+            "ls",
+            what,
+            "--all",
+            "--columns",
+            "id",
+        ];
+        args.extend_from_slice(extra);
+        let (code, out) = run(&args);
+        assert_eq!(code, Some(0), "{out}");
+        serde_json::from_str::<serde_json::Value>(&out)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].clone())
+            .collect()
+    };
+    for what in ["jobs", "pipelines"] {
+        let local = ids(&[], what);
+        let remote = ids(&["--remote", "--remote-max", "100000"], what);
+        assert!(!local.is_empty(), "{what}");
+        assert_eq!(remote, local, "{what}: local and --remote differ");
+    }
+    let ok = ids(&["--remote", "--status", "success"], "jobs");
+    assert!(!ok.is_empty());
+    let (code, out) = run(&[
+        "-C", "web", "--json", "ls", "mrs", "--remote", "--state", "all",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+}

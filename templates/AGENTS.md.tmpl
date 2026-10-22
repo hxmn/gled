@@ -48,7 +48,8 @@ flag.
 | Discard local edits | `gled restore PATH…` |
 | Push edits (plan first) | `gled --json push --dry-run`, then `gled --no-input push --yes [--allow-merge] [--allow-delete]` |
 | New MR / issue file | `gled mr new TITLE --source BRANCH [--target B]`, `gled issue new TITLE` (then edit and push) |
-| List / view (offline) | `gled --json mr list [--state all] [--author U] [--reviewer U] [--label L]`, `gled --json mr view IID`; also `issue list/view`, `pipeline list/view` |
+| List (offline) | `gled --json list RESOURCE` (alias `ls`; `gled list` alone shows all resources): `mrs issues comments pipelines jobs artifacts packages deployments environments schedules variables branches tags releases labels milestones members wiki projects`. Filters `--state` (MRs/issues default `opened`; `all`) `--status a,b` `--author` `--assignee` `--reviewer` `--label` `--ref GLOB` `--name TEXT` `--since 7d` `--older-than 30d` `--larger-than 10MiB` `--where 'COL OP VAL'` (`= != > >= < <= ~ !~`); `--sort col[:desc],…` `--reverse` `--limit N`/`--all` `--columns a,b`/`+c`; `--remote` reads GitLab live (read-only, `--remote-max`). JSON: an array with every column. `mr list`, `issue list`, `pipeline list` are the same as `list mrs|issues|pipelines` |
+| View (offline) | `gled --json mr view IID`, `gled --json issue view IID`, `gled --json pipeline view ID` |
 | MR actions | `gled mr approve\|unapprove\|rebase\|close\|reopen IID --yes`, `gled mr comment IID -m TEXT --yes`, `gled mr merge IID [--squash] [--auto] --yes` |
 | Issue actions | `gled issue comment IID -m TEXT --yes`, `gled issue close\|reopen IID --yes` |
 | CI | `gled ci run [--ref R] [--var K=V] --yes`, `gled ci retry\|cancel ID [--job] --yes`, `gled job log JOB_ID [--follow]` |
@@ -162,7 +163,7 @@ Timestamps are RFC 3339 UTC; use `julianday()` for arithmetic.
 1. **Work in a throwaway directory** (`mktemp -d`) and address it with `-C`. Point
    `GLED_CONFIG_DIR` at a temporary directory so the global config and `hosts.toml` stay isolated.
 2. **Use a disposable GitLab, or a sandbox project the human gave you, for anything that writes.**
-   Read-only commands (`pull`, `status`, `diff`, `sql`, `report`, `mr list/view`, `--dry-run`) are
+   Read-only commands (`pull`, `status`, `diff`, `sql`, `report`, `list`, `mr list/view`, `--dry-run`) are
    safe anywhere.
 3. **Verify through exit codes and `--json`**, not by parsing human-readable text.
 4. **A typical round-trip check:**

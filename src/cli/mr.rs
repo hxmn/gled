@@ -11,24 +11,11 @@ use crate::api::endpoints::actions as a;
 use crate::api::endpoints::write::{self as w, Noteable};
 use crate::doc::{self, Kind, build};
 use crate::exit::{Exit, ExitError};
-use crate::report::{Table, query, render_text};
 
 #[derive(Debug, Subcommand)]
 pub enum MrCmd {
-    /// List merge requests from the local database
-    List {
-        /// opened, closed, merged or all
-        #[arg(long, default_value = "opened")]
-        state: String,
-        #[arg(long)]
-        author: Option<String>,
-        #[arg(long)]
-        reviewer: Option<String>,
-        #[arg(long)]
-        label: Option<String>,
-        #[arg(long, default_value_t = 50)]
-        limit: i64,
-    },
+    /// List merge requests (same as `gled list mrs`)
+    List(Box<super::list::ListOpts>),
     /// Show one merge request from the local database
     View { iid: i64 },
     /// Scaffold mrs/new/<slug>.md; `gled push` creates the merge request
@@ -144,13 +131,7 @@ fn done(ctx: &Ctx, text: String, body: Value) -> Result<Exit> {
 
 pub fn run(ctx: &Ctx, cmd: MrCmd) -> Result<Exit> {
     match cmd {
-        MrCmd::List {
-            state,
-            author,
-            reviewer,
-            label,
-            limit,
-        } => list(ctx, &state, author, reviewer, label, limit),
+        MrCmd::List(opts) => super::list::run_resource(ctx, crate::list::Res::Mrs, *opts),
         MrCmd::View { iid } => view(ctx, iid),
         MrCmd::New {
             title,
@@ -309,94 +290,6 @@ fn state_event(ctx: &Ctx, iid: i64, ev: &str, yes: bool) -> Result<Exit> {
         ),
         body,
     )
-}
-
-fn list(
-    ctx: &Ctx,
-    state: &str,
-    author: Option<String>,
-    reviewer: Option<String>,
-    label: Option<String>,
-    limit: i64,
-) -> Result<Exit> {
-    let l = Local::open(ctx)?;
-    let state = if state == "all" {
-        String::new()
-    } else {
-        state.to_string()
-    };
-    let (author, reviewer, label) = (
-        author.unwrap_or_default(),
-        reviewer.unwrap_or_default(),
-        label.unwrap_or_default(),
-    );
-    let mut t = query(
-        &l.store,
-        "",
-        "SELECT iid, state, draft, title, author, source_branch, target_branch, labels, reviewers, updated_at
-         FROM v_merge_requests
-         WHERE (?1 = '' OR state = ?1)
-           AND (?2 = '' OR author = ?2)
-           AND (?3 = '' OR ',' || COALESCE(reviewers, '') || ',' LIKE '%,' || ?3 || ',%')
-           AND (?4 = '' OR ',' || COALESCE(labels, '') || ',' LIKE '%,' || ?4 || ',%')
-         ORDER BY updated_at DESC LIMIT ?5",
-        &[&state, &author, &reviewer, &label, &limit],
-    )?;
-    if let Some(repo) = l.repo() {
-        let branches = repo.local_branches().unwrap_or_default();
-        t.columns.push("local".into());
-        for row in &mut t.rows {
-            let b = row[5].as_str().unwrap_or_default();
-            row.push(Value::from(if branches.iter().any(|x| x == b) {
-                "yes"
-            } else {
-                ""
-            }));
-        }
-    }
-    if ctx.out.json {
-        ctx.out.json(&crate::report::render_json(&[t]))?;
-        return Ok(Exit::Ok);
-    }
-    if t.rows.is_empty() {
-        ctx.out.text("No merge requests match.")?;
-        return Ok(Exit::Ok);
-    }
-    let mut show = Table::new(
-        "",
-        &["IID", "STATE", "TITLE", "AUTHOR", "BRANCH", "UPDATED"],
-    );
-    let local = t.columns.last().is_some_and(|c| c == "local");
-    if local {
-        show.columns.push("LOCAL".into());
-    }
-    for r in &t.rows {
-        let draft = r[2].as_i64() == Some(1);
-        let raw_title = r[3].as_str().unwrap_or_default();
-        let title = if draft {
-            format!("Draft: {}", doc::strip_draft_prefix(raw_title))
-        } else {
-            raw_title.to_string()
-        };
-        let mut row = vec![
-            json!(format!("!{}", r[0])),
-            r[1].clone(),
-            json!(title.chars().take(60).collect::<String>()),
-            r[4].clone(),
-            json!(format!(
-                "{} → {}",
-                r[5].as_str().unwrap_or(""),
-                r[6].as_str().unwrap_or("")
-            )),
-            json!(build::short_time(r[9].as_str().unwrap_or(""))),
-        ];
-        if local {
-            row.push(r[10].clone());
-        }
-        show.rows.push(row);
-    }
-    ctx.out.text(&render_text(&[show]))?;
-    Ok(Exit::Ok)
 }
 
 fn view(ctx: &Ctx, iid: i64) -> Result<Exit> {
