@@ -21,7 +21,8 @@ None. The Makefile only wraps existing commands.
 |--------|---------|
 | `help` (default) | List the targets |
 | `build` | `cargo build --release --locked` |
-| `install` | `cargo install --path . --locked` (into `~/.cargo/bin`; `PREFIX=…` passes `--root`) |
+| `install` | `cargo install --path . --locked` (into `~/.cargo/bin`; `PREFIX=…` passes `--root`), then `completions` unless `NO_COMPLETIONS=1` |
+| `completions` | `scripts/install-completions.sh`: completions for the login shell (`$SHELL`, or `COMPLETIONS_SHELL=bash\|zsh\|fish`) where it loads them automatically. bash: `~/.local/share/bash-completion/completions/gled`. zsh: the first user-writable `$fpath` dir (preferring `custom/completions` of frameworks such as oh-my-zsh, never plugin dirs), else `~/.zfunc` with a hint. fish: `~/.config/fish/completions/gled.fish`. rc files are never edited |
 | `run` | `cargo run -- $(ARGS)`, e.g. `make run ARGS="status --offline"` |
 | `test` | `cargo test --all-features` |
 | `lint` | `cargo fmt --check` and `cargo clippy -D warnings` |

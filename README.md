@@ -26,6 +26,12 @@ Every release on [GitHub](https://github.com/hxmn/gled/releases) has binaries fo
 cargo install --git https://github.com/hxmn/gled
 ```
 
+From a clone, `make install` also installs completions for your login shell: bash
+(`~/.local/share/bash-completion/completions`), zsh (a user directory already in your `$fpath`,
+such as oh-my-zsh's `custom/completions`) or fish (`~/.config/fish/completions`). Use
+`COMPLETIONS_SHELL=zsh` to choose the shell, `NO_COMPLETIONS=1` to skip them, or
+`make completions` on its own. By hand: `gled completions zsh > "${fpath[1]}/_gled"`.
+
 ## Quick start
 
 ```sh
