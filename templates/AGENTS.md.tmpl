@@ -52,6 +52,7 @@ flag.
 | MR actions | `gled mr approve\|unapprove\|rebase\|close\|reopen IID --yes`, `gled mr comment IID -m TEXT --yes`, `gled mr merge IID [--squash] [--auto] --yes` |
 | Issue actions | `gled issue comment IID -m TEXT --yes`, `gled issue close\|reopen IID --yes` |
 | CI | `gled ci run [--ref R] [--var K=V] --yes`, `gled ci retry\|cancel ID [--job] --yes`, `gled job log JOB_ID [--follow]` |
+| Live activity | `gled --json follow --for 60s [--only mr,issue,comment,pipeline,job,push,deploy,other] [--mine] [--since 1h] [--no-write]` (NDJSON, one event per line; never run without `--for` in scripts) |
 | Git (`repo.path`) | `gled config set repo.path /path/to/clone`; `gled mr checkout IID`; `gled mr create [--push] [--draft] --yes` |
 | SQL (read-only) | `gled --json sql "SELECT … FROM v_merge_requests"`; `gled sql --schema` |
 | Reports | `gled --json report mr-flow\|issues\|ci\|storage [--since 90d]` (`ci` also takes `--ref`) |

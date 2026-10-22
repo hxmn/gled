@@ -1,0 +1,198 @@
+//! `gled follow`: live activity of the workspace's project, group or instance (plan 0015).
+
+use std::time::Duration;
+
+use anyhow::Result;
+use clap::Args;
+use tokio::sync::mpsc;
+
+use super::Ctx;
+use crate::api::endpoints::meta;
+use crate::api::version;
+use crate::auth;
+use crate::config::Config;
+use crate::config::registry::parse_duration;
+use crate::exit::{Exit, ExitError};
+use crate::follow::engine::{self, Engine, Msg, Target};
+use crate::follow::{Filters, parse_kinds, plain};
+use crate::session;
+use crate::workspace::{self, Kind as WsKind};
+
+#[derive(Debug, Args)]
+pub struct FollowArgs {
+    /// How often to poll GitLab (minimum 2s)
+    #[arg(long, value_name = "DURATION", default_value = "5s")]
+    pub interval: String,
+
+    /// Start with the activity of this period
+    #[arg(long, value_name = "DURATION", default_value = "1h")]
+    pub since: String,
+
+    /// Only these kinds (comma-separated): mr, issue, comment, pipeline, job, push, deploy, other
+    #[arg(long, value_name = "KINDS", conflicts_with = "hide")]
+    pub only: Option<String>,
+
+    /// Hide these kinds (comma-separated)
+    #[arg(long, value_name = "KINDS")]
+    pub hide: Option<String>,
+
+    /// Only events involving me (authored, assigned, review requested, mentioned, triggered)
+    #[arg(long)]
+    pub mine: bool,
+
+    /// Stop after this long (default: until Ctrl-C)
+    #[arg(long = "for", value_name = "DURATION")]
+    pub for_: Option<String>,
+
+    /// Do not write fetched data into the workspace
+    #[arg(long)]
+    pub no_write: bool,
+}
+
+fn duration(flag: &str, s: &str) -> Result<Duration> {
+    Ok(parse_duration(s).map_err(|e| ExitError::usage(format!("--{flag}: {e}")))?)
+}
+
+pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
+    let interval = duration("interval", &args.interval)?;
+    if interval < Duration::from_secs(2) {
+        return Err(ExitError::usage("--interval: the minimum is 2s").into());
+    }
+    let since = duration("since", &args.since)?;
+    let stop_after = args
+        .for_
+        .as_deref()
+        .map(|s| duration("for", s))
+        .transpose()?;
+    let mut filters = Filters {
+        mine: args.mine,
+        ..Filters::default()
+    };
+    if let Some(only) = &args.only {
+        filters.kinds = parse_kinds(only).map_err(|e| ExitError::usage(format!("--only: {e}")))?;
+    }
+    if let Some(hide) = &args.hide {
+        for k in parse_kinds(hide).map_err(|e| ExitError::usage(format!("--hide: {e}")))? {
+            filters.kinds.remove(&k);
+        }
+    }
+
+    let chain = ctx.require_chain()?;
+    let ws = chain.current.clone();
+    let cfg = Config::load(Some(&chain))?;
+    let target = chain
+        .iter()
+        .find_map(|w| session::Target::from_workspace(w).ok().flatten())
+        .ok_or_else(|| ExitError::usage("this workspace has no GitLab URL; re-run `gled init`"))?;
+    let cred =
+        auth::resolve(Some(&chain), &target.host, |k| std::env::var(k).ok())?.ok_or_else(|| {
+            ExitError::new(
+                Exit::Error,
+                format!("no token for {}; run `gled auth login`", target.host),
+            )
+        })?;
+    let me = session::username(&chain, &target.host);
+    let client = session::client(&cfg, &target, cred.token)?;
+    let targets = targets(&ws)?;
+    if targets.is_empty() {
+        return Err(ExitError::usage(format!(
+            "{} has no initialized projects; run `gled pull` first",
+            ws.root.display()
+        ))
+        .into());
+    }
+    if filters.mine && me.is_none() {
+        tracing::warn!("--mine: the token user is unknown; run `gled auth status` to record it");
+    }
+    let cfg = engine::Config {
+        interval,
+        since,
+        write: !args.no_write,
+        me,
+        web: target.display_url().to_string(),
+        feed_all: ws.kind != WsKind::Project,
+        build: crate::doc::build::BuildOptions {
+            system_notes: cfg.bool("render.system_notes"),
+        },
+    };
+    let json = ctx.out.json;
+    let quiet = ctx.global.quiet;
+
+    ctx.block_on(async move {
+        let md = meta::metadata(&client).await?;
+        version::check_supported(&md.version, version::allow_unsupported_from_env())?;
+        let (tx, mut rx) = mpsc::channel(64);
+        let (cmd_tx, cmd_rx) = mpsc::channel(8);
+        let engine = tokio::spawn(Engine::new(client, cfg, targets).run(tx, Some(cmd_rx)));
+        let stop = async {
+            match stop_after {
+                Some(d) => tokio::time::sleep(d).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(stop);
+        let mut last_error: Option<String> = None;
+        loop {
+            tokio::select! {
+                _ = &mut stop => break,
+                _ = tokio::signal::ctrl_c() => break,
+                msg = rx.recv() => match msg {
+                    None => break,
+                    Some(Msg::Events(events)) => {
+                        let shown: Vec<_> = events.into_iter().filter(|e| filters.accepts(e)).collect();
+                        if !plain::print(&shown, json) {
+                            break; // stdout closed (e.g. `| head`)
+                        }
+                    }
+                    Some(Msg::Status(s)) => {
+                        if s.last_error != last_error {
+                            if let (Some(e), false) = (&s.last_error, quiet) {
+                                eprintln!("warning: {e}");
+                            }
+                            last_error = s.last_error;
+                        }
+                    }
+                    Some(Msg::Warning(w)) if !quiet => eprintln!("warning: {w}"),
+                    Some(_) => {}
+                },
+            }
+        }
+        // Let the engine write pending files; don't hang on a slow GitLab.
+        let _ = cmd_tx.send(engine::Command::Shutdown).await;
+        drop(rx);
+        let abort = engine.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(30), engine).await.is_err() {
+            abort.abort();
+        }
+        anyhow::Ok(Exit::Ok)
+    })
+}
+
+/// The projects to watch: this project, or the initialized children of a group/instance root.
+fn targets(ws: &workspace::Workspace) -> Result<Vec<Target>> {
+    let store = ws.store()?;
+    if ws.kind == WsKind::Project {
+        let id = store
+            .meta_get("project_id")?
+            .and_then(|p| p.parse().ok())
+            .ok_or_else(|| {
+                ExitError::usage("this workspace has no project id; re-run `gled init`")
+            })?;
+        let path = store.meta_get("project_path")?.unwrap_or_default();
+        return Ok(vec![Target {
+            id,
+            path,
+            root: Some(ws.root.clone()),
+        }]);
+    }
+    let mut out = Vec::new();
+    for p in store.index_list()? {
+        let dir = ws.root.join(&p.local_dir);
+        out.push(Target {
+            id: p.id as u64,
+            path: p.path_with_namespace.clone(),
+            root: workspace::is_workspace(&dir).then_some(dir),
+        });
+    }
+    Ok(out)
+}

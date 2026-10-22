@@ -1,6 +1,6 @@
 [package]
 name = "gled"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.95"
 description = "GitLab EDitor: mirror GitLab projects locally, edit MRs/issues as files, push changes back, analyze offline"
@@ -31,7 +31,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde-saphyr = "1.3.0"
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
 thiserror = "2.0.21"
-tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "time", "sync", "io-std", "io-util", "fs"] }
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "time", "sync", "io-std", "io-util", "fs", "signal"] }
 toml_edit = "0.25.15"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }

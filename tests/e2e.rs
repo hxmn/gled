@@ -9,6 +9,13 @@ mod common;
 
 use std::path::PathBuf;
 
+/// The e2e tests share one GitLab project and change it (MR 1, pipelines), so they run one at a
+/// time: otherwise freshness checks rightly see each other's changes.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// URL and token of the e2e instance, or `None` (test skipped) unless GLED_E2E=1.
 fn e2e_env() -> Option<(String, String)> {
     if std::env::var("GLED_E2E").map_or(true, |v| v.is_empty() || v == "0") {
@@ -52,6 +59,7 @@ fn auth_login_and_status() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
+    let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let ws = tmp.path().join("ws");
@@ -100,6 +108,7 @@ fn init_group_and_project() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
+    let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| {
@@ -198,6 +207,7 @@ fn init_with_pull_and_incremental_comment_detection() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
+    let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let out = common::gled(&cfg)
@@ -321,6 +331,7 @@ fn push_round_trip() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
+    let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let tag = format!("e2e{}", std::process::id());
@@ -481,6 +492,7 @@ fn remove_artifacts_and_packages() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
+    let _serial = serial();
     let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
         .as_i64()
         .unwrap();
@@ -653,6 +665,7 @@ fn actions_logs_and_git() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
+    let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| -> (Option<i32>, String) {
@@ -773,5 +786,123 @@ fn actions_logs_and_git() {
     assert_eq!(
         String::from_utf8_lossy(&head.stdout).trim(),
         "feature/login"
+    );
+}
+
+#[test]
+#[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
+fn follow_sees_a_pipeline_finish() {
+    use std::io::BufRead;
+    let Some((url, token)) = e2e_env() else {
+        return;
+    };
+    let _serial = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let run = |args: &[&str]| -> (Option<i32>, String) {
+        let out = common::gled(&cfg)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("--no-input")
+            .args(args)
+            .write_stdin(format!("{token}\n"))
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let (code, out) = run(&[
+        "init",
+        "web",
+        "--no-pull",
+        "--url",
+        &url,
+        "--token-stdin",
+        "--project",
+        "gled-e2e/web",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let w = tmp.path().join("web");
+
+    // Follow in the background, then start a pipeline.
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_gled"));
+    for (k, _) in std::env::vars() {
+        if k.starts_with("GLED_") || k == "GITLAB_TOKEN" {
+            cmd.env_remove(k);
+        }
+    }
+    let mut child = cmd
+        .env("GLED_CONFIG_DIR", &cfg)
+        .env("NO_COLOR", "1")
+        .arg("-C")
+        .arg(&w)
+        .args([
+            "follow",
+            "--json",
+            "--interval",
+            "2s",
+            "--since",
+            "1m",
+            "--for",
+            "240s",
+        ])
+        .args(["--only", "pipeline,job", "--no-write"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let w = w.to_str().unwrap();
+    let (code, out) = run(&["-C", w, "--json", "ci", "run", "--yes"]);
+    assert_eq!(code, Some(0), "{out}");
+    let pipeline = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(200);
+    let mut seen = Vec::new();
+    let mut job_ok = false;
+    let finished = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let Ok(line) = rx.recv_timeout(left) else {
+            break false;
+        };
+        let e: serde_json::Value = serde_json::from_str(&line).unwrap();
+        if e["pipeline_id"] == pipeline {
+            seen.push(format!("{} {} {}", e["kind"], e["state"], e["summary"]));
+            job_ok |= e["kind"] == "job" && e["state"] == "ok";
+            if e["kind"] == "pipeline" && e["state"] == "ok" {
+                break true;
+            }
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        finished,
+        "pipeline {pipeline} never reached success; saw {seen:#?}"
+    );
+    assert!(job_ok, "no successful job event; saw {seen:#?}");
+    assert!(
+        seen.iter()
+            .any(|s| s.contains("running") || s.contains("pending")),
+        "expected live transitions before success; saw {seen:#?}"
     );
 }

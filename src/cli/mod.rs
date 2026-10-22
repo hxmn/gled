@@ -5,6 +5,7 @@ mod ci;
 mod config;
 mod diff;
 mod doctor;
+mod follow;
 mod init;
 mod issue;
 mod job;
@@ -111,6 +112,8 @@ pub enum Command {
     Restore(restore::RestoreArgs),
     /// Send local edits to GitLab (shows a plan and asks first)
     Push(push::PushArgs),
+    /// Watch live activity: MRs, issues, comments, pushes, pipelines, jobs and deployments
+    Follow(follow::FollowArgs),
     /// Merge request commands
     #[command(subcommand)]
     Mr(mr::MrCmd),
@@ -238,6 +241,7 @@ pub fn run(cli: Cli) -> Result<Exit> {
         Some(Command::Init(args)) => init::run(&ctx, args),
         Some(Command::Pull(args)) => pull::run(&ctx, args),
         Some(Command::Push(args)) => push::run(&ctx, args),
+        Some(Command::Follow(args)) => follow::run(&ctx, args),
         Some(Command::Remove(cmd)) => remove::run(&ctx, cmd),
         Some(Command::Sql(args)) => sql::run(&ctx, args),
         Some(Command::Report(cmd)) => report::run(&ctx, cmd),

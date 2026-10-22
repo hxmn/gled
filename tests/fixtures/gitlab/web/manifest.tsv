@@ -22,7 +22,8 @@ projects/1/merge_requests/1/approvals	mr_1_approvals.json
 projects/1/issues/3/discussions	issue_3_discussions.json
 projects/1/issues/2/discussions	issue_2_discussions.json
 projects/1/issues/1/discussions	issue_1_discussions.json
-projects/1/events	events_commented.json
+projects/1/events	events_all.json
+events	events_scope_all.json
 projects/1/wikis	wikis.json
 projects/1/pipelines	pipelines.json
 projects/1/pipelines/7	pipeline_7.json

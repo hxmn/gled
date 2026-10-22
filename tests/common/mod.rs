@@ -99,6 +99,14 @@ pub async fn mount_fixtures(server: &wiremock::MockServer) {
         .with_priority(1)
         .mount(server)
         .await;
+    // `pull` asks for comment events only; `follow` reads the whole feed.
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/events"))
+        .and(query_param("action", "commented"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("events_commented.json")))
+        .with_priority(1)
+        .mount(server)
+        .await;
     for line in manifest.lines() {
         let Some((api_path, file)) = line.split_once('\t') else {
             continue;

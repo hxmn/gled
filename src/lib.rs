@@ -12,6 +12,7 @@ pub mod config;
 pub mod doc;
 pub mod exit;
 pub mod files;
+pub mod follow;
 pub mod git;
 pub mod init;
 pub mod logging;

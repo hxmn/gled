@@ -6,6 +6,22 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-10-22
+
+### Added
+
+- `gled follow` streams live activity of the workspace's project, group or instance: MRs, issues,
+  comments, pushes, pipelines, jobs and deployments (ADR-0016, plan 0015).
+  - It prints one line per event, or NDJSON with `--json`. The interactive TUI follows in the next
+    release.
+  - It starts with the last hour of activity (`--since`) and then polls every `--interval`
+    (default 5s, minimum 2s). Group and instance roots use a single feed for all projects and
+    poll pipelines round-robin within a request budget.
+  - `--only`/`--hide` choose event kinds, `--mine` keeps events involving you, and `--for` stops
+    after a duration.
+  - Fetched pipelines, jobs, MRs and issues are written into the workspace, and files are refreshed
+    at most every 15 s. `--no-write` turns this off.
+
 ## [0.12.0] - 2026-10-22
 
 ### Added

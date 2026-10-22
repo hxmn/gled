@@ -195,8 +195,17 @@ impl ApiResponse {
     }
 }
 
+/// The last `RateLimit-*` values GitLab reported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct RateLimitInfo {
+    pub limit: u64,
+    pub remaining: u64,
+    pub observed: u64,
+}
+
 struct Inner {
     requests: AtomicU64,
+    rate_limit: std::sync::Mutex<Option<RateLimitInfo>>,
     /// Adaptive throttling: no request starts before this instant (shared by clones).
     not_before: std::sync::Mutex<Option<Instant>>,
     http: reqwest::Client,
@@ -260,6 +269,7 @@ impl Client {
         Ok(Self {
             inner: Arc::new(Inner {
                 requests: AtomicU64::new(0),
+                rate_limit: std::sync::Mutex::new(None),
                 not_before: std::sync::Mutex::new(None),
                 http,
                 base,
@@ -268,6 +278,11 @@ impl Client {
                 retry: opts.retry,
             }),
         })
+    }
+
+    /// The last rate-limit headers seen, if GitLab sends them.
+    pub fn rate_limit(&self) -> Option<RateLimitInfo> {
+        self.inner.rate_limit.lock().ok().and_then(|r| *r)
     }
 
     /// HTTP requests sent so far by this client and its clones (retries included).
@@ -319,6 +334,13 @@ impl Client {
         else {
             return;
         };
+        if let Ok(mut rl) = self.inner.rate_limit.lock() {
+            *rl = Some(RateLimitInfo {
+                limit,
+                remaining,
+                observed: get("ratelimit-observed").unwrap_or(limit.saturating_sub(remaining)),
+            });
+        }
         if limit == 0 || remaining.saturating_mul(10) >= limit {
             return;
         }

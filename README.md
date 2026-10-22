@@ -82,6 +82,7 @@ project.
 | `gled mr list\|view\|new\|create\|checkout\|approve\|unapprove\|merge\|rebase\|comment\|close\|reopen` | Merge requests |
 | `gled issue list\|view\|new\|comment\|close\|reopen` | Issues |
 | `gled pipeline list\|view`, `gled ci run\|retry\|cancel`, `gled job log [--follow]` | CI/CD |
+| `gled follow [--only KINDS\|--hide KINDS] [--mine] [--since 1h] [--interval 5s]` | Live activity stream of the project, group or instance (lines, or NDJSON with `--json`) |
 | `gled sql QUERY`, `gled report mr-flow\|issues\|ci\|storage` | Offline analysis ([docs/schema.md](docs/schema.md)) |
 | `gled remove artifacts\|packages --older-than 7d` | Clean up storage (preview, then confirm) |
 | `gled auth status\|login\|logout`, `gled doctor` | Token management; diagnose TLS, proxy, token and version problems |
@@ -94,6 +95,7 @@ Examples:
 gled mr list --state all --label backend
 gled mr approve 12 && gled mr merge 12 --squash
 gled ci run --ref main --var DEPLOY=1 && gled job log 345 --follow
+gled follow --only pipeline,job --mine
 gled config set repo.path ~/src/web && gled mr create --push && gled mr checkout 12
 gled sql "SELECT author, avg(hours_to_merge) FROM v_merge_requests WHERE state = 'merged' GROUP BY author"
 gled report ci --ref main --since 30d

@@ -17,14 +17,23 @@ fn wn(k: doc::Kind) -> WNoteable {
     }
 }
 
-/// Re-fetch one MR/issue (item, discussions, MR approvals) into the database.
-pub async fn refresh_item(
+/// An MR/issue as fetched from GitLab, ready to be stored.
+pub struct FetchedItem {
+    pub kind: doc::Kind,
+    pub iid: i64,
+    pub raw: Value,
+    pub discussions: Vec<Value>,
+    pub approvals: Option<Value>,
+}
+
+/// Fetch one MR/issue with its discussions (and MR approvals). No database access, so it can run
+/// in any task.
+pub async fn fetch_item(
     client: &Client,
-    store: &Store,
     pid: u64,
     kind: doc::Kind,
     iid: i64,
-) -> Result<(), String> {
+) -> Result<FetchedItem, String> {
     let raw = client
         .send(&w::get_item(pid, wn(kind), iid))
         .await
@@ -44,30 +53,50 @@ pub async fn refresh_item(
     } else {
         None
     };
-    let noteable = match kind {
+    Ok(FetchedItem {
+        kind,
+        iid,
+        raw,
+        discussions,
+        approvals,
+    })
+}
+
+/// Store a fetched MR/issue (users, item, discussions, approvals) in one transaction.
+pub fn store_item(conn: &rusqlite::Connection, f: &FetchedItem) -> crate::store::Result<()> {
+    let noteable = match f.kind {
         doc::Kind::Mr => Noteable::MergeRequest,
         doc::Kind::Issue => Noteable::Issue,
     };
-    let run = || -> crate::store::Result<()> {
-        let tx = store.conn().unchecked_transaction()?;
-        let mut users = Vec::new();
-        data::collect_users(&raw, &mut users);
-        for d in &discussions {
-            data::collect_users(d, &mut users);
-        }
-        data::upsert_users(&tx, &users)?;
-        let up = match kind {
-            doc::Kind::Mr => data::upsert_mr(&tx, &raw)?,
-            doc::Kind::Issue => data::upsert_issue(&tx, &raw)?,
-        };
-        data::replace_discussions(&tx, noteable, iid, &discussions)?;
-        if let Some(a) = &approvals {
-            data::upsert_approvals(&tx, up.id, a)?;
-        }
-        tx.commit()?;
-        Ok(())
+    let tx = conn.unchecked_transaction()?;
+    let mut users = Vec::new();
+    data::collect_users(&f.raw, &mut users);
+    for d in &f.discussions {
+        data::collect_users(d, &mut users);
+    }
+    data::upsert_users(&tx, &users)?;
+    let up = match f.kind {
+        doc::Kind::Mr => data::upsert_mr(&tx, &f.raw)?,
+        doc::Kind::Issue => data::upsert_issue(&tx, &f.raw)?,
     };
-    run().map_err(|e| e.to_string())
+    data::replace_discussions(&tx, noteable, f.iid, &f.discussions)?;
+    if let Some(a) = &f.approvals {
+        data::upsert_approvals(&tx, up.id, a)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Re-fetch one MR/issue (item, discussions, MR approvals) into the database.
+pub async fn refresh_item(
+    client: &Client,
+    store: &Store,
+    pid: u64,
+    kind: doc::Kind,
+    iid: i64,
+) -> Result<(), String> {
+    let f = fetch_item(client, pid, kind, iid).await?;
+    store_item(store.conn(), &f).map_err(|e| e.to_string())
 }
 
 /// Re-fetch one pipeline with its jobs into the database.
