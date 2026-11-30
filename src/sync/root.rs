@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use super::{
-    Ctx, Db, GroupReport, Options, Progress, ProjectReport, Result, SyncError, pull_project,
+    Ctx, Db, GroupReport, Options, Progress, ProjectReport, Result, Step, SyncError, pull_project,
 };
 use crate::api::Client;
 use crate::api::endpoints::data as ep;
@@ -182,10 +182,10 @@ pub async fn pull_root(
 
     // 1. The root's own data.
     if let Some(gid) = group_id {
-        progress(&label, "group");
+        progress(&label, Step::Phase("group"));
         reports.extend(group_data(client, &db, gid, opts).await);
     } else if opts.users_all && opts.wants("members") {
-        progress(&label, "users");
+        progress(&label, Step::Phase("users"));
         match client.pager(ep::users_all()).all().await {
             Ok(users) => {
                 let n = users.len();
@@ -202,7 +202,7 @@ pub async fn pull_root(
     reports.push(files_group);
 
     // 2. Refresh the project index and initialize new projects.
-    progress(&label, "projects");
+    progress(&label, Step::Phase("projects"));
     let target = Target::from_workspace(ws)
         .map_err(|e| SyncError::Other(e.to_string()))?
         .ok_or_else(|| SyncError::Other("root workspace has no base_url".into()))?;
@@ -265,6 +265,7 @@ pub async fn pull_root(
         .iter()
         .map(|(_, rel)| ws.root.join(rel))
         .collect();
+    progress(&label, Step::Projects(children.len()));
     let mut set = JoinSet::new();
     let mut results = Vec::new();
     for dir in children {
@@ -282,15 +283,18 @@ pub async fn pull_root(
                     let o = opts_for(&child);
                     pull_project(&client, &child, &o, progress).await
                 }
-                Err(e) => ProjectReport {
-                    project: dir.display().to_string(),
-                    dir,
-                    groups: vec![],
-                    requests: 0,
-                    seconds: 0.0,
-                    error: Some(e.to_string()),
-                    files: None,
-                },
+                Err(e) => {
+                    progress(&dir.display().to_string(), Step::ProjectDone);
+                    ProjectReport {
+                        project: dir.display().to_string(),
+                        dir,
+                        groups: vec![],
+                        requests: 0,
+                        seconds: 0.0,
+                        error: Some(e.to_string()),
+                        files: None,
+                    }
+                }
             }
         });
     }

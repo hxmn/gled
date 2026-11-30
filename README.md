@@ -81,7 +81,7 @@ project.
 | | |
 |---|---|
 | `gled init [DIR]` | Bind a directory to a project (`--project`/`--search`), a group (`--group`) or the instance (`--instance`). Every prompt has a flag. |
-| `gled pull [--only GROUPS] [--full]` | Fetch data. Incremental after the first run. Merges remote changes into edited files. |
+| `gled pull [--only GROUPS] [--full]` | Fetch data. Incremental after the first run. Merges remote changes into edited files. Shows live progress on a terminal (`-q` hides it). |
 | `gled status [--offline] [--exit-code]` | `M` modified, `A` new, `D` deleted, `C` conflict, `!` invalid; plus remote changes not pulled yet |
 | `gled diff [PATH…]`, `gled restore PATH…` | Field-level diff; discard local edits |
 | `gled push [PATH…] [--dry-run] [--yes] [--allow-merge] [--allow-delete]` | Send edits. Plan first, freshness checks, never duplicates comments on re-run. |

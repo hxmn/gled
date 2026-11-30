@@ -323,3 +323,89 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+// Plan 0020: the event stream that drives the `gled pull` progress line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pull_reports_progress_events() {
+    use std::sync::{Arc, Mutex};
+
+    use gled::sync::{self, Step};
+
+    let server = MockServer::start().await;
+    common::mount_fixtures(&server).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = common::fixture_workspace(&tmp.path().join("web"), &server.uri());
+    let client = gled::api::Client::new(gled::api::ClientOptions::new(
+        server.uri(),
+        gled::secret::Secret::new("glpat-good"),
+    ))
+    .unwrap();
+    let version = gled::api::version::GitlabVersion::parse("18.11.0").unwrap();
+    let opts = sync::Options::from_config(
+        &gled::config::Config::from_layers(&[]),
+        version,
+        false,
+        None,
+    );
+    let events: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let rec = events.clone();
+    let progress: sync::Progress = Arc::new(move |label: &str, step: Step<'_>| {
+        rec.lock()
+            .unwrap()
+            .push((label.to_string(), format!("{step:?}")));
+    });
+    let report = sync::pull_project(&client, &ws, &opts, progress).await;
+    assert!(!report.failed(), "{report:#?}");
+
+    let events = events.lock().unwrap().clone();
+    assert!(
+        events.iter().all(|(l, _)| l == "gled-e2e/web"),
+        "{events:?}"
+    );
+    let steps: Vec<&str> = events.iter().map(|(_, s)| s.as_str()).collect();
+    // Every group that started also finished, exactly once, and the pull ends with ProjectDone.
+    let started: Vec<&str> = steps
+        .iter()
+        .filter(|s| s.starts_with("Start("))
+        .copied()
+        .collect();
+    let done: Vec<&str> = steps
+        .iter()
+        .filter(|s| s.starts_with("Done("))
+        .copied()
+        .collect();
+    assert_eq!(started.len(), done.len(), "{steps:?}");
+    for s in &started {
+        let d = s.replacen("Start(", "Done(", 1);
+        assert_eq!(
+            done.iter().filter(|x| **x == d).count(),
+            1,
+            "{d}: {steps:?}"
+        );
+    }
+    for g in ["\"mrs\"", "\"issues\"", "\"ci\"", "\"files\""] {
+        assert!(started.iter().any(|s| s.contains(g)), "{g}: {steps:?}");
+    }
+    assert_eq!(steps.last(), Some(&"ProjectDone"), "{steps:?}");
+    // MRs are listed page by page and their discussions counted up to the total.
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.starts_with("Listed { group: \"mrs\"")),
+        "{steps:?}"
+    );
+    let last_mr_advance = steps
+        .iter()
+        .rev()
+        .find(|s| s.starts_with("Advance { group: \"mrs\""))
+        .expect("mrs advance");
+    let nums: Vec<usize> = last_mr_advance
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    assert_eq!(nums.len(), 2, "{last_mr_advance}");
+    assert_eq!(
+        nums[0], nums[1],
+        "advance reaches its total: {last_mr_advance}"
+    );
+}

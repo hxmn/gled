@@ -32,13 +32,19 @@ pub fn bar(ctx: &Ctx, len: u64, template: &str, msg: &str) -> Option<ProgressBar
         return None;
     }
     let pb = ProgressBar::new(len).with_finish(ProgressFinish::AndClear);
-    pb.set_style(style(template).progress_chars("=> "));
+    pb.set_style(bar_style(template));
     pb.set_message(msg.to_string());
     pb.enable_steady_tick(Duration::from_millis(120));
     Some(pb)
 }
 
-fn style(template: &str) -> ProgressStyle {
+/// The style for a bar template (shared progress characters).
+pub fn bar_style(template: &str) -> ProgressStyle {
+    style(template).progress_chars("=> ")
+}
+
+/// The style for a template, falling back to the default spinner on a bad template.
+pub fn style(template: &str) -> ProgressStyle {
     // Templates are string literals in this crate; a bad one is a programming error caught by
     // the `templates_are_valid` test, so fall back to the default style rather than panic.
     ProgressStyle::with_template(template).unwrap_or_else(|_| ProgressStyle::default_spinner())
@@ -49,7 +55,8 @@ mod tests {
     #[test]
     fn templates_are_valid() {
         for t in [
-            super::super::pull::SPINNER,
+            super::super::pull::SPIN,
+            super::super::pull::BAR,
             super::super::remove::SCAN,
             super::super::remove::DELETE,
         ] {

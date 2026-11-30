@@ -234,8 +234,36 @@ impl ProjectReport {
     }
 }
 
-/// Progress callback: (project, message).
-pub type Progress = Arc<dyn Fn(&str, &str) + Send + Sync>;
+/// One progress event of a pull. Library code never prints; the CLI renders these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step<'a> {
+    /// A step of a group/instance root of its own: `group`, `users`, `projects`.
+    Phase(&'a str),
+    /// A resource group (`mrs`, `ci`, …, or `files`, `blobs`) started.
+    Start(&'a str),
+    /// Listing a group's items: `items` fetched so far.
+    Listed { group: &'a str, items: usize },
+    /// Per-item work in a group (discussions, pipelines, package files): `done` of `total`.
+    Advance {
+        group: &'a str,
+        done: usize,
+        total: usize,
+    },
+    /// A resource group finished (successfully or not).
+    Done(&'a str),
+    /// A root is about to pull this many child projects.
+    Projects(usize),
+    /// A project pull finished.
+    ProjectDone,
+}
+
+/// Progress callback: (project label, event).
+pub type Progress = Arc<dyn Fn(&str, Step<'_>) + Send + Sync>;
+
+/// A callback that ignores every event.
+pub fn no_progress() -> Progress {
+    Arc::new(|_, _| {})
+}
 
 /// Shared state of one project pull.
 pub(crate) struct Ctx {
@@ -249,8 +277,8 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
-    fn say(&self, msg: &str) {
-        (self.progress)(&self.label, msg);
+    fn step(&self, step: Step<'_>) {
+        (self.progress)(&self.label, step);
     }
 }
 
@@ -287,6 +315,7 @@ pub async fn pull_project(
         Ok(x) => x,
         Err(e) => {
             report.error = Some(e.to_string());
+            progress(&ws.root.display().to_string(), Step::ProjectDone);
             return report;
         }
     };
@@ -301,11 +330,14 @@ pub async fn pull_project(
         progress,
     });
     report.groups = groups::run_all(ctx.clone()).await;
+    ctx.step(Step::Start("files"));
     let (files_group, files) = materialize(&ctx.db, &ws.root, ws.kind, opts).await;
+    ctx.step(Step::Done("files"));
     report.groups.push(files_group);
     report.files = files;
     report.requests = client.request_count() - requests_before;
     report.seconds = started.elapsed().as_secs_f64();
+    ctx.step(Step::ProjectDone);
     let summary = serde_json::to_string_pretty(&report).unwrap_or_default();
     let logs = ws.logs_dir();
     if std::fs::create_dir_all(&logs).is_ok() {
