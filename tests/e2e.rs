@@ -589,7 +589,17 @@ fn remove_artifacts_and_packages() {
     let web = tmp.path().join("web");
     let web_s = web.to_str().unwrap();
 
-    let (code, out) = run(&["-C", web_s, "remove", "artifacts", "--older-than", "1s"]);
+    // --no-keep-latest-per-ref: the fresh pipeline is the latest, so without it there may be
+    // nothing to delete (and nothing to refuse) when earlier runs already cleaned up.
+    let (code, out) = run(&[
+        "-C",
+        web_s,
+        "remove",
+        "artifacts",
+        "--older-than",
+        "1s",
+        "--no-keep-latest-per-ref",
+    ]);
     assert_eq!(code, Some(3), "no TTY and no --yes must refuse: {out}");
     let (code, out) = run(&[
         "-C",
