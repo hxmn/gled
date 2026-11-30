@@ -11,6 +11,10 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus; informational" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus; informational" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus; informational" },
+  # humantime is flagged unmaintained, with no vulnerability and no fixed release. gled only uses
+  # parse_duration and format_duration; replacing them with jiff changes the accepted duration
+  # syntax, so it is a separate, deliberate change.
+  { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained; informational, no fix available" },
 ]
 
 [licenses]
