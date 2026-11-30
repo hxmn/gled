@@ -2,13 +2,11 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use clap::Args;
-use indicatif::{ProgressBar, ProgressStyle};
 
-use super::Ctx;
+use super::{Ctx, progress};
 use crate::api::endpoints::meta;
 use crate::api::version;
 use crate::auth;
@@ -53,16 +51,7 @@ pub fn run(ctx: &Ctx, args: PullArgs) -> Result<Exit> {
     Ok(pulled.exit)
 }
 
-fn spinner(ctx: &Ctx) -> Option<ProgressBar> {
-    use std::io::IsTerminal;
-    if ctx.out.json || ctx.global.quiet || !std::io::stderr().is_terminal() {
-        return None;
-    }
-    let pb = ProgressBar::new_spinner();
-    pb.set_style(ProgressStyle::with_template("{spinner} {msg}").expect("valid template"));
-    pb.enable_steady_tick(Duration::from_millis(120));
-    Some(pb)
-}
+pub(super) const SPINNER: &str = "{spinner} {msg}";
 
 /// Pull the workspace rooted at `dir` (project, group or instance).
 pub fn pull_dir(ctx: &Ctx, dir: &Path, args: &PullArgs) -> Result<Pulled> {
@@ -89,7 +78,7 @@ pub fn pull_dir(ctx: &Ctx, dir: &Path, args: &PullArgs) -> Result<Pulled> {
         .jobs
         .unwrap_or_else(|| cfg.int("pull.jobs").clamp(1, 32) as usize);
     let client = session::client(&cfg, &target, cred.token)?;
-    let pb = spinner(ctx);
+    let pb = progress::spinner(ctx, SPINNER, "connecting");
     let pb2 = pb.clone();
     let progress: Progress = Arc::new(move |project: &str, msg: &str| {
         if let Some(pb) = &pb2 {

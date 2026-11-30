@@ -2,13 +2,17 @@
 
 use std::collections::BTreeMap;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use anyhow::Result;
 use clap::{Args, Subcommand};
+use indicatif::ProgressBar;
 use serde::Serialize;
+use serde_json::Value;
 
-use super::Ctx;
-use crate::api::Client;
+use super::{Ctx, progress};
 use crate::api::endpoints::write as w;
+use crate::api::{Client, Request};
 use crate::auth;
 use crate::config::{Config, registry};
 use crate::exit::{Exit, ExitError};
@@ -19,6 +23,11 @@ use crate::remove::{
 use crate::session::{self, Target};
 use crate::ui;
 use crate::workspace::{self, Kind, Workspace};
+
+/// Spinner while listing jobs or packages; `{prefix}` is `[i/n] ` in a group or instance root.
+pub(super) const SCAN: &str = "{spinner} [{elapsed}] {prefix}{wide_msg}";
+/// Bar while deleting. `{wide_msg}` goes last so it is truncated to the terminal width.
+pub(super) const DELETE: &str = "{spinner} [{elapsed}] [{bar:25}] {pos}/{len} ETA {eta} {wide_msg}";
 
 #[derive(Debug, Subcommand)]
 pub enum RemoveCmd {
@@ -134,9 +143,17 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         }
     }
 
+    let n = projects.len();
+    let pb = progress::spinner(ctx, SCAN, &format!("scanning {n} project(s)"));
     let mut units = Vec::new();
-    for ws in projects {
-        units.push(select(ctx, &ws, &cmd, cutoff)?);
+    for (i, ws) in projects.iter().enumerate() {
+        if let (Some(pb), true) = (&pb, n > 1) {
+            pb.set_prefix(format!("[{}/{n}] ", i + 1));
+        }
+        units.push(select(ctx, ws, &cmd, cutoff, pb.as_ref())?);
+    }
+    if let Some(pb) = pb {
+        pb.finish_and_clear();
     }
     let total: usize = units.iter().map(|u| u.count_size().0).sum();
     let bytes: u64 = units.iter().map(|u| u.count_size().1).sum();
@@ -180,8 +197,17 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         }
     }
 
+    let pb = progress::bar(ctx, total as u64, DELETE, "deleting");
+    let on_item = || {
+        if let Some(pb) = &pb {
+            pb.inc(1);
+        }
+    };
     let mut results = Vec::new();
     for u in &units {
+        if let Some(pb) = &pb {
+            pb.set_message(format!("{}: deleting {what}", u.label));
+        }
         let store = u.ws.store()?;
         let d = match &u.sel {
             Sel::Artifacts(s) => ctx.block_on(remove::delete_artifacts(
@@ -189,15 +215,20 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
                 &store,
                 u.pid,
                 &s.candidates,
+                &on_item,
             )),
             Sel::Packages(s) => ctx.block_on(remove::delete_packages(
                 &u.client,
                 &store,
                 u.pid,
                 &s.candidates,
+                &on_item,
             )),
         };
         results.push(d);
+    }
+    if let Some(pb) = &pb {
+        pb.finish_and_clear();
     }
     if ctx.out.json {
         print_json(ctx, &units, &results)?;
@@ -229,13 +260,51 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
     })
 }
 
-fn select(ctx: &Ctx, ws: &Workspace, cmd: &RemoveCmd, cutoff: jiff::Timestamp) -> Result<Unit> {
+/// Fetch every page of `req`, updating the spinner with the running count.
+fn fetch_all(
+    ctx: &Ctx,
+    client: &Client,
+    req: Request,
+    pb: Option<&ProgressBar>,
+    label: &str,
+    what: &str,
+) -> crate::api::Result<Vec<Value>> {
+    if let Some(pb) = pb {
+        pb.set_message(format!("{label}: listing {what}"));
+    }
+    ctx.block_on(async {
+        let mut pager = client.pager(req);
+        let mut out = Vec::new();
+        while let Some(page) = pager.next_page().await? {
+            out.extend(page);
+            if let Some(pb) = pb {
+                pb.set_message(format!(
+                    "{label}: listing {what}, {} so far (page {})",
+                    out.len(),
+                    pager.pages()
+                ));
+            }
+        }
+        Ok(out)
+    })
+}
+
+fn select(
+    ctx: &Ctx,
+    ws: &Workspace,
+    cmd: &RemoveCmd,
+    cutoff: jiff::Timestamp,
+    pb: Option<&ProgressBar>,
+) -> Result<Unit> {
     let chain =
         workspace::discover(&ws.root)?.ok_or_else(|| ExitError::usage("not a workspace"))?;
     let store = ws.store()?;
     let label = store
         .meta_get("project_path")?
         .unwrap_or_else(|| ws.root.display().to_string());
+    if let Some(pb) = pb {
+        pb.set_message(format!("{label}: connecting"));
+    }
     let pid: u64 = store
         .meta_get("project_id")?
         .and_then(|p| p.parse().ok())
@@ -255,7 +324,7 @@ fn select(ctx: &Ctx, ws: &Workspace, cmd: &RemoveCmd, cutoff: jiff::Timestamp) -
     let client = session::client(&cfg, &target, cred.token)?;
     let sel = match cmd {
         RemoveCmd::Artifacts(a) => {
-            let jobs = ctx.block_on(client.pager(w::project_jobs(pid)).all())?;
+            let jobs = fetch_all(ctx, &client, w::project_jobs(pid), pb, &label, "jobs")?;
             let opts = ArtifactOpts {
                 cutoff,
                 keep_latest_per_ref: !a.no_keep_latest_per_ref,
@@ -265,10 +334,13 @@ fn select(ctx: &Ctx, ws: &Workspace, cmd: &RemoveCmd, cutoff: jiff::Timestamp) -
             Sel::Artifacts(remove::select_artifacts(&jobs, &opts).map_err(ExitError::usage)?)
         }
         RemoveCmd::Packages(p) => {
-            let pkgs = match ctx.block_on(
-                client
-                    .pager(w::packages(pid, p.package_type.as_deref()))
-                    .all(),
+            let pkgs = match fetch_all(
+                ctx,
+                &client,
+                w::packages(pid, p.package_type.as_deref()),
+                pb,
+                &label,
+                "packages",
             ) {
                 Ok(v) => v,
                 Err(e)
@@ -285,7 +357,23 @@ fn select(ctx: &Ctx, ws: &Workspace, cmd: &RemoveCmd, cutoff: jiff::Timestamp) -
                 name_glob: p.name.clone(),
             };
             let mut s = remove::select_packages(&pkgs, &opts).map_err(ExitError::usage)?;
-            ctx.block_on(remove::package_sizes(&client, pid, &mut s.candidates))?;
+            let n = s.candidates.len();
+            let sized = AtomicUsize::new(0);
+            let on_item = || {
+                let done = sized.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(pb) = pb {
+                    pb.set_message(format!("{label}: sizing packages {done}/{n}"));
+                }
+            };
+            if let Some(pb) = pb {
+                pb.set_message(format!("{label}: sizing packages 0/{n}"));
+            }
+            ctx.block_on(remove::package_sizes(
+                &client,
+                pid,
+                &mut s.candidates,
+                &on_item,
+            ))?;
             Sel::Packages(s)
         }
     };

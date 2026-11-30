@@ -91,7 +91,7 @@ project.
 | `gled pipeline list\|view`, `gled ci run\|retry\|cancel`, `gled job log [--follow]` | CI/CD |
 | `gled follow [--only KINDS\|--hide KINDS] [--mine] [--since 1h] [--interval 5s]` | Live activity stream of the project, group or instance (lines, or NDJSON with `--json`) |
 | `gled sql QUERY`, `gled report mr-flow\|issues\|ci\|storage` | Offline analysis ([docs/schema.md](docs/schema.md)) |
-| `gled remove artifacts\|packages --older-than 7d` | Clean up storage (preview, then confirm) |
+| `gled remove artifacts\|packages --older-than 7d` | Clean up storage (progress while scanning, preview, then confirm) |
 | `gled auth status\|login\|logout`, `gled doctor` | Token management; diagnose TLS, proxy, token and version problems |
 | `gled config list\|get\|set\|unset [--global]` | Settings ([docs/config.md](docs/config.md)) |
 | `gled --version`, `--changelog`, `--full-changelog`, `--agents`, `completions SHELL` | Meta |

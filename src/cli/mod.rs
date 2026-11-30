@@ -12,6 +12,7 @@ mod job;
 mod list;
 mod mr;
 mod pipeline;
+mod progress;
 mod project;
 mod pull;
 mod push;

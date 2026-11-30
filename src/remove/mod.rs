@@ -207,12 +207,17 @@ fn oplog(store: &Store, entity: &str, request: &str, result: &str) {
     );
 }
 
-/// Delete `(id, size, request)` items concurrently, logging each.
+/// Called once per finished item, so the CLI can show progress.
+pub type OnItem<'a> = &'a (dyn Fn() + Sync);
+
+/// Delete `(id, size, request)` items concurrently, logging each and calling `on_item` as each
+/// one finishes (deleted, skipped or failed).
 async fn delete_all(
     client: &Client,
     store: &Store,
     kind: &str,
     items: Vec<(i64, u64, crate::api::Request)>,
+    on_item: OnItem<'_>,
 ) -> (Deleted, BTreeSet<i64>) {
     let mut set = tokio::task::JoinSet::new();
     for (id, size, req) in items {
@@ -223,6 +228,7 @@ async fn delete_all(
     let mut out = Deleted::default();
     let mut ok = BTreeSet::new();
     while let Some(r) = set.join_next().await {
+        on_item();
         let Ok((id, size, res, desc)) = r else {
             continue;
         };
@@ -261,12 +267,13 @@ pub async fn delete_artifacts(
     store: &Store,
     pid: u64,
     c: &[ArtifactCandidate],
+    on_item: OnItem<'_>,
 ) -> Deleted {
     let items = c
         .iter()
         .map(|a| (a.job_id, a.size, w::delete_job_artifacts(pid, a.job_id)))
         .collect();
-    let (out, ok) = delete_all(client, store, "artifacts", items).await;
+    let (out, ok) = delete_all(client, store, "artifacts", items, on_item).await;
     for id in ok {
         let _ = store.conn().execute(
             "DELETE FROM job_artifacts WHERE job_id = ?1 AND file_type <> 'trace'",
@@ -285,12 +292,13 @@ pub async fn delete_packages(
     store: &Store,
     pid: u64,
     c: &[PackageCandidate],
+    on_item: OnItem<'_>,
 ) -> Deleted {
     let items = c
         .iter()
         .map(|p| (p.package_id, p.size, w::delete_package(pid, p.package_id)))
         .collect();
-    let (out, ok) = delete_all(client, store, "package", items).await;
+    let (out, ok) = delete_all(client, store, "package", items, on_item).await;
     for id in ok {
         let _ = store
             .conn()
@@ -299,11 +307,13 @@ pub async fn delete_packages(
     out
 }
 
-/// Fill in package sizes from their files (one request per candidate).
+/// Fill in package sizes from their files (one request per candidate), calling `on_item` after
+/// each package.
 pub async fn package_sizes(
     client: &Client,
     pid: u64,
     c: &mut [PackageCandidate],
+    on_item: OnItem<'_>,
 ) -> crate::api::Result<()> {
     for p in c.iter_mut() {
         let files = client
@@ -314,6 +324,7 @@ pub async fn package_sizes(
             .all()
             .await?;
         p.size = files.iter().filter_map(|f| f["size"].as_u64()).sum();
+        on_item();
     }
     Ok(())
 }

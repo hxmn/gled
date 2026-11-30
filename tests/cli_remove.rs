@@ -228,3 +228,95 @@ async fn packages_keep_latest_and_delete() {
             .is_empty()
     );
 }
+
+// Progress callbacks (plan 0017): the CLI drives its bars from these.
+
+fn lib_client(server: &MockServer) -> gled::api::Client {
+    gled::api::Client::new(gled::api::ClientOptions::new(
+        server.uri(),
+        gled::secret::Secret::new("glpat-test"),
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn delete_artifacts_reports_each_finished_item() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/projects/7/jobs/1/artifacts"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/projects/7/jobs/2/artifacts"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({"message": "403 Forbidden"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/projects/7/jobs/3/artifacts"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let store = gled::store::Store::in_memory().unwrap();
+    let c: Vec<_> = (1..=3)
+        .map(|id| gled::remove::ArtifactCandidate {
+            job_id: id,
+            job: "build".into(),
+            git_ref: "main".into(),
+            pipeline_id: 1,
+            finished_at: "2020-01-01T00:00:00Z".into(),
+            size: 100,
+        })
+        .collect();
+    let seen = AtomicUsize::new(0);
+    let on_item = || {
+        seen.fetch_add(1, Ordering::Relaxed);
+    };
+    let d = gled::remove::delete_artifacts(&lib_client(&server), &store, 7, &c, &on_item).await;
+    assert_eq!(d.deleted, 2);
+    assert_eq!(d.skipped.len(), 1);
+    assert_eq!(
+        seen.load(Ordering::Relaxed),
+        3,
+        "one call per item, skipped included"
+    );
+}
+
+#[tokio::test]
+async fn package_sizes_reports_each_package() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let server = MockServer::start().await;
+    for id in [10, 11] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/v4/projects/7/packages/{id}/package_files"
+            )))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!([{"size": 5}, {"size": id}])),
+            )
+            .mount(&server)
+            .await;
+    }
+    let mut c: Vec<_> = [10, 11]
+        .into_iter()
+        .map(|id| gled::remove::PackageCandidate {
+            package_id: id,
+            name: "pkg".into(),
+            version: "1.0.0".into(),
+            package_type: "generic".into(),
+            created_at: "2020-01-01T00:00:00Z".into(),
+            size: 0,
+        })
+        .collect();
+    let seen = AtomicUsize::new(0);
+    let on_item = || {
+        seen.fetch_add(1, Ordering::Relaxed);
+    };
+    gled::remove::package_sizes(&lib_client(&server), 7, &mut c, &on_item)
+        .await
+        .unwrap();
+    assert_eq!(c[0].size, 15);
+    assert_eq!(c[1].size, 16);
+    assert_eq!(seen.load(Ordering::Relaxed), 2);
+}
