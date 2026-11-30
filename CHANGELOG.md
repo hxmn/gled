@@ -6,6 +6,24 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-30
+
+### Added
+
+- `gled remove packages --all` also lists packages that GitLab's default package listing leaves
+  out: `hidden`, `processing` and `pending_destruction` packages, and versionless packages
+  (ADR-0018, plan 0019). It makes up to four listing requests per project.
+- `gled remove packages --ref GLOB` keeps only packages built by a pipeline on a matching ref.
+  A leading `!` inverts it: `--ref '!master'` selects every other ref, plus packages published
+  outside CI. `--keep-latest` still applies first, so the newest versions are always kept.
+- The `remove packages` preview shows which ref built each candidate, with a `by ref` breakdown,
+  and a `by status` breakdown when any candidate isn't `default`. JSON candidates gain `ref` and
+  `status`.
+
+### Changed
+
+- `gled remove artifacts --ref` accepts the same leading `!` to invert the glob.
+
 ## [0.17.1] - 2026-11-30
 
 ### Fixed
