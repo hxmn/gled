@@ -6,6 +6,18 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-11-30
+
+### Added
+
+- `gled pull` shows live progress on a terminal instead of a spinner that stopped changing
+  (plan 0020):
+  - In a project: a bar of resource groups done/total and what the running groups are doing,
+    e.g. `mrs listing 300`, `issues 40/120`, `ci 12/70` (discussions and pipelines refreshed).
+  - In a group or instance root: the root's own steps, then a bar of projects done/total and the
+    running projects with their groups.
+  - `-q`/`--quiet`, `--json` and non-terminal stderr show nothing, as before.
+
 ## [0.18.0] - 2026-11-30
 
 ### Added
