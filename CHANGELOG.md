@@ -6,6 +6,22 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-11-30
+
+### Fixed
+
+- `gled remove packages --all` no longer aborts when GitLab purges packages during the run
+  (ADR-0019, plan 0021). Before, one 404 on a package's files stopped everything, including
+  `--dry-run`, and nothing was deleted.
+  - `pending_destruction` packages are reported as "already pending deletion" and left alone.
+    They no longer take a `--keep-latest` slot, which could have made the version that really
+    survives a deletion candidate.
+  - A 404 on a package's files or on a delete means "already gone": reported with id, name,
+    version and status, and the run continues. This also applies to `remove artifacts`.
+  - Any other error while reading a size leaves the size unknown (counted as 0) with a warning;
+    the run continues and exits 4.
+  - JSON gains `already_pending`, `gone` and `size_unknown` on `packages`, and `gone` on results.
+
 ## [0.19.0] - 2026-11-30
 
 ### Added

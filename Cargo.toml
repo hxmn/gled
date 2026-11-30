@@ -1,6 +1,6 @@
 [package]
 name = "gled"
-version = "0.19.0"
+version = "0.19.1"
 edition = "2024"
 rust-version = "1.95"
 description = "GitLab EDitor: mirror GitLab projects locally, edit MRs/issues as files, push changes back, analyze offline"
