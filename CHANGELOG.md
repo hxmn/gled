@@ -6,6 +6,25 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-30
+
+### Added
+
+- `gled remove artifacts|packages` shows progress on stderr instead of looking hung while it
+  lists every job or package (plan 0017):
+  - While scanning: the project (`[i/n]` in group and instance roots), what it is listing, how
+    many jobs or packages and pages it has fetched so far, and the elapsed time.
+  - While sizing packages: `sizing packages i/n`.
+  - While deleting: a bar with deleted/total, elapsed time and ETA.
+  - Shown only on a terminal. `-q`/`--quiet` and `--json` hide it, and scripts see no change.
+
+### Security
+
+- Bundled SQLite updated through rusqlite 0.41.1 / libsqlite3-sys 0.39.1 (CVE-2026-119375,
+  RUSTSEC-2026-0459).
+- tokio 1.53.3 (RUSTSEC-2026-0386), url 2.5.9 (RUSTSEC-2026-0592) and ctutils 0.4.4
+  (RUSTSEC-2026-0385).
+
 ## [0.16.0] - 2026-10-22
 
 ### Added
