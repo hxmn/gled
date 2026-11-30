@@ -57,7 +57,7 @@ flag.
 | Git (`repo.path`) | `gled config set repo.path /path/to/clone`; `gled mr checkout IID`; `gled mr create [--push] [--draft] --yes` |
 | SQL (read-only) | `gled --json sql "SELECT … FROM v_merge_requests"`; `gled sql --schema` |
 | Reports | `gled --json report mr-flow\|issues\|ci\|storage [--since 90d]` (`ci` also takes `--ref`) |
-| Cleanup | `gled --json remove artifacts --older-than 7d --dry-run`; `gled --json remove packages --older-than 30d --keep-latest 1 --dry-run` (`--all` adds hidden, processing, pending_destruction and versionless packages; `--ref GLOB` or `--ref '!GLOB'` filters by the building ref, on artifacts too) |
+| Cleanup | `gled --json remove artifacts --older-than 7d --dry-run`; `gled --json remove packages --older-than 30d --keep-latest 1 --dry-run` (`--all` adds hidden, processing and versionless packages, and reports pending_destruction ones without deleting them; exit 4 = some sizes or deletions failed, the rest was done; `--ref GLOB` or `--ref '!GLOB'` filters by the building ref, on artifacts too) |
 | Config | `gled --json config list --all`; `gled config set KEY VALUE [--global]`; env override `GLED_<KEY>` (e.g. `GLED_FETCH_PIPELINES_SINCE=30d`) |
 | Token / diagnosis | `gled --json auth status`; `gled --json doctor` |
 

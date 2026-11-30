@@ -188,7 +188,7 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         if ctx.out.json {
             print_json(ctx, &units, &[])?;
         }
-        return Ok(Exit::Ok);
+        return Ok(exit_for(&units, &[]));
     }
     if !common.yes {
         if ui::interactive(ctx.global.no_input) {
@@ -260,17 +260,16 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
             for (id, why) in &d.skipped {
                 lines.push(format!("  skipped {id}: {why}"));
             }
+            for (id, why) in &d.gone {
+                lines.push(format!("  already gone {id}: {why}"));
+            }
             for (id, why) in &d.failed {
                 lines.push(format!("  FAILED {id}: {why}"));
             }
         }
         ctx.out.text(&lines.join("\n"))?;
     }
-    Ok(if results.iter().any(|d| !d.failed.is_empty()) {
-        Exit::Partial
-    } else {
-        Exit::Ok
-    })
+    Ok(exit_for(&units, &results))
 }
 
 /// Fetch every page of `req`, updating the spinner with the running count.
@@ -392,12 +391,8 @@ fn select(
             // Sizes from the last pull; only packages published since then are fetched.
             let known = remove::local_package_sizes(&store)?;
             sizes = ctx.block_on(remove::package_sizes(
-                &client,
-                pid,
-                &mut s.candidates,
-                &known,
-                &on_item,
-            ))?;
+                &client, pid, &mut s, &known, &on_item,
+            ));
             Sel::Packages(s)
         }
     };
@@ -430,6 +425,36 @@ fn print_json(ctx: &Ctx, units: &[Unit], results: &[Deleted]) -> Result<()> {
         .collect();
     ctx.out.json(&out)?;
     Ok(())
+}
+
+/// List package issues under a heading: id, name, version, status and the error (first 20).
+fn issue_lines(out: &mut Vec<String>, heading: &str, issues: &[remove::PackageIssue]) {
+    if issues.is_empty() {
+        return;
+    }
+    out.push(format!("    {heading}: {} version(s)", issues.len()));
+    for i in issues.iter().take(20) {
+        out.push(format!(
+            "      {} {} {} ({}): {}",
+            i.package_id, i.name, i.version, i.status, i.error
+        ));
+    }
+    if issues.len() > 20 {
+        out.push(format!("      ... and {} more", issues.len() - 20));
+    }
+}
+
+/// Exit code from what went wrong: unknown sizes and failed deletions are partial failures.
+fn exit_for(units: &[Unit], results: &[Deleted]) -> Exit {
+    let size_errors = units.iter().any(|u| match &u.sel {
+        Sel::Packages(s) => !s.size_unknown.is_empty(),
+        Sel::Artifacts(_) => false,
+    });
+    if size_errors || results.iter().any(|d| !d.failed.is_empty()) {
+        Exit::Partial
+    } else {
+        Exit::Ok
+    }
 }
 
 fn breakdown<'a>(items: impl Iterator<Item = (&'a str, u64)>) -> String {
@@ -505,7 +530,7 @@ fn render_preview(
                 }
             }
             Sel::Packages(s) => {
-                if n == 0 && s.kept_latest == 0 {
+                if n == 0 && s.kept_latest == 0 && !s.has_notes() {
                     continue;
                 }
                 out.push(format!("  {}: {n} {what}, {}", u.label, human_size(size)));
@@ -556,6 +581,18 @@ fn render_preview(
                         s.kept_latest
                     ));
                 }
+                if s.already_pending > 0 {
+                    out.push(format!(
+                        "    already pending deletion on GitLab: {} version(s) (left alone)",
+                        s.already_pending
+                    ));
+                }
+                issue_lines(&mut out, "already gone (404), skipped", &s.gone);
+                issue_lines(
+                    &mut out,
+                    "WARNING: size unknown (counted as 0)",
+                    &s.size_unknown,
+                );
             }
         }
     }

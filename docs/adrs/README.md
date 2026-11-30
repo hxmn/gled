@@ -23,7 +23,8 @@ ADR that supersedes the old one and set the old one's status to `Superseded by A
 | [0015](0015-discussion-sync.md) | How discussions are kept in sync (refines 0008) | Accepted |
 | [0016](0016-follow-live-monitor.md) | `gled follow`, a live activity monitor | Accepted |
 | [0017](0017-unified-list-command.md) | A unified `gled list` command | Accepted |
-| [0018](0018-remove-packages-scope-and-ref.md) | `gled remove packages --all` and `--ref` | Accepted |
+| [0018](0018-remove-packages-scope-and-ref.md) | `gled remove packages --all` and `--ref` | Accepted (amended by 0019) |
+| [0019](0019-remove-pending-and-missing-packages.md) | Packages that are already being deleted or gone (amends 0018) | Accepted |
 
 ## Template
 

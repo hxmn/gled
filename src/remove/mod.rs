@@ -180,6 +180,42 @@ pub struct PackageSelection {
     pub candidates: Vec<PackageCandidate>,
     /// Versions kept by `--keep-latest`.
     pub kept_latest: usize,
+    /// Versions GitLab is already deleting (`pending_destruction`): never candidates, and not
+    /// counted by `--keep-latest` (ADR-0019).
+    pub already_pending: usize,
+    /// Candidates dropped because GitLab answered 404 for their files: already gone.
+    pub gone: Vec<PackageIssue>,
+    /// Candidates whose size could not be read (other errors): still candidates, size 0.
+    pub size_unknown: Vec<PackageIssue>,
+}
+
+/// A package version that could not be handled normally, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PackageIssue {
+    pub package_id: i64,
+    pub name: String,
+    pub version: String,
+    pub status: String,
+    pub error: String,
+}
+
+impl PackageSelection {
+    /// Whether the preview has something to say beyond candidates and kept versions.
+    pub fn has_notes(&self) -> bool {
+        self.already_pending > 0 || !self.gone.is_empty() || !self.size_unknown.is_empty()
+    }
+}
+
+impl PackageIssue {
+    fn new(c: &PackageCandidate, error: String) -> Self {
+        Self {
+            package_id: c.package_id,
+            name: c.name.clone(),
+            version: c.version.clone(),
+            status: c.status.clone(),
+            error,
+        }
+    }
 }
 
 /// The ref of the pipeline that built a package: `pipeline.ref`, else the deprecated
@@ -205,15 +241,21 @@ pub fn select_packages(pkgs: &[Value], opts: &PackageOpts) -> Result<PackageSele
     let name_glob = glob(opts.name_glob.as_deref())?;
     let ref_glob = RefFilter::new(opts.ref_glob.as_deref())?;
     let mut groups: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
+    let mut sel = PackageSelection::default();
     for p in pkgs {
         let name = p["name"].as_str().unwrap_or_default().to_string();
         if name_glob.as_ref().is_some_and(|g| !g.is_match(&name)) {
             continue;
         }
+        if p["status"] == "pending_destruction" {
+            if ref_glob.as_ref().is_none_or(|g| g.selects(package_ref(p))) {
+                sel.already_pending += 1;
+            }
+            continue;
+        }
         let ty = p["package_type"].as_str().unwrap_or_default().to_string();
         groups.entry((ty, name)).or_default().push(p);
     }
-    let mut sel = PackageSelection::default();
     for ((ty, name), mut versions) in groups {
         versions.sort_by_key(|p| std::cmp::Reverse((ts(p, "created_at"), p["id"].as_i64())));
         for (i, p) in versions.iter().enumerate() {
@@ -253,6 +295,8 @@ pub struct Deleted {
     pub freed: u64,
     /// `(id, reason)` for 403s (locked/protected).
     pub skipped: Vec<(i64, String)>,
+    /// `(id, reason)` for 404s: already gone on the server (ADR-0019), not a failure.
+    pub gone: Vec<(i64, String)>,
     pub failed: Vec<(i64, String)>,
 }
 
@@ -303,6 +347,10 @@ async fn delete_all(
                     &format!("skipped: {e}"),
                 );
                 out.skipped.push((id, e.to_string()));
+            }
+            Err(e) if e.is_not_found() => {
+                oplog(store, &format!("{kind}:{id}"), &desc, &format!("gone: {e}"));
+                out.gone.push((id, e.to_string()));
             }
             Err(e) => {
                 oplog(
@@ -386,19 +434,20 @@ pub struct SizeSource {
     pub fetched: usize,
 }
 
-/// Fill in package sizes: from `known` when present, otherwise from the package's files (one
+/// Fill in candidate sizes: from `known` when present, otherwise from the package's files (one
 /// paginated request each, run concurrently and bounded by the client's per-host limit).
-/// Calls `on_item` once per package.
+/// Calls `on_item` once per candidate. Never fails (ADR-0019): a 404 moves the candidate to
+/// `sel.gone`, any other error leaves its size at 0 and records it in `sel.size_unknown`.
 pub async fn package_sizes(
     client: &Client,
     pid: u64,
-    c: &mut [PackageCandidate],
+    sel: &mut PackageSelection,
     known: &HashMap<i64, u64>,
     on_item: OnItem<'_>,
-) -> crate::api::Result<SizeSource> {
+) -> SizeSource {
     let mut src = SizeSource::default();
     let mut set = tokio::task::JoinSet::new();
-    for (idx, p) in c.iter_mut().enumerate() {
+    for (idx, p) in sel.candidates.iter_mut().enumerate() {
         if let Some(&size) = known.get(&p.package_id) {
             p.size = size;
             src.local += 1;
@@ -409,17 +458,36 @@ pub async fn package_sizes(
         let req = crate::api::endpoints::data::package_files(pid, p.package_id);
         set.spawn(async move { (idx, client.pager(req).all().await) });
     }
+    let mut gone = BTreeSet::new();
     while let Some(joined) = set.join_next().await {
-        // A panicked task is a bug in this module; report it as size 0 instead of aborting.
+        on_item();
+        // A panicked task is a bug in this module; the size simply stays unknown (0).
         let Ok((idx, files)) = joined else {
-            on_item();
             continue;
         };
-        c[idx].size = files?.iter().filter_map(|f| f["size"].as_u64()).sum();
-        src.fetched += 1;
-        on_item();
+        let c = &mut sel.candidates[idx];
+        match files {
+            Ok(files) => {
+                c.size = files.iter().filter_map(|f| f["size"].as_u64()).sum();
+                src.fetched += 1;
+            }
+            Err(e) if e.is_not_found() => {
+                sel.gone.push(PackageIssue::new(c, e.to_string()));
+                gone.insert(idx);
+            }
+            Err(e) => sel.size_unknown.push(PackageIssue::new(c, e.to_string())),
+        }
     }
-    Ok(src)
+    if !gone.is_empty() {
+        let mut idx = 0;
+        sel.candidates.retain(|_| {
+            idx += 1;
+            !gone.contains(&(idx - 1))
+        });
+    }
+    sel.gone.sort_by_key(|g| g.package_id);
+    sel.size_unknown.sort_by_key(|g| g.package_id);
+    src
 }
 
 #[cfg(test)]

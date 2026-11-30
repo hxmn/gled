@@ -226,6 +226,9 @@ owner only.
   - **Without `status` only `default`, `deprecated` and `error` packages are returned.** `hidden`,
     `processing` and `pending_destruction` need their own `status=` request, and versionless
     packages need `include_versionless=true` (`gled remove packages --all` does both, ADR-0018).
+  - `pending_destruction` packages are purged in the background: by the time gled asks for
+    their files (or deletes them) GitLab can answer 404. gled leaves them alone and treats a 404 on
+    `package_files` or `DELETE` as "already gone" (ADR-0019).
   - `pipeline` (object, with `ref`) is the pipeline that built the package; absent for packages
     published outside CI. The `pipelines` array is deprecated (16.1).
 - Files: `GET …/packages/:pid/package_files` (`size`, `file_sha256`).

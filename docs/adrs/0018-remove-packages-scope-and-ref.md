@@ -1,6 +1,6 @@
 # ADR-0018: `gled remove packages --all` and `--ref`
 
-- Status: Accepted
+- Status: Accepted (pending_destruction and missing packages amended by ADR-0019)
 - Date: 2026-11-30
 - Deciders: owner
 

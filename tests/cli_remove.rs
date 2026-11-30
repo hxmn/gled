@@ -231,6 +231,25 @@ async fn packages_keep_latest_and_delete() {
 
 // Progress callbacks (plan 0017): the CLI drives its bars from these.
 
+fn selection(ids: &[i64]) -> gled::remove::PackageSelection {
+    gled::remove::PackageSelection {
+        candidates: ids
+            .iter()
+            .map(|&id| gled::remove::PackageCandidate {
+                package_id: id,
+                name: "pkg".into(),
+                version: format!("1.0.{id}"),
+                package_type: "generic".into(),
+                created_at: "2020-01-01T00:00:00Z".into(),
+                size: 0,
+                git_ref: None,
+                status: "default".into(),
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
 fn lib_client(server: &MockServer) -> gled::api::Client {
     gled::api::Client::new(gled::api::ClientOptions::new(
         server.uri(),
@@ -298,19 +317,7 @@ async fn package_sizes_reports_each_package() {
             .mount(&server)
             .await;
     }
-    let mut c: Vec<_> = [10, 11]
-        .into_iter()
-        .map(|id| gled::remove::PackageCandidate {
-            package_id: id,
-            name: "pkg".into(),
-            version: "1.0.0".into(),
-            package_type: "generic".into(),
-            created_at: "2020-01-01T00:00:00Z".into(),
-            size: 0,
-            git_ref: None,
-            status: "default".into(),
-        })
-        .collect();
+    let mut sel = selection(&[10, 11]);
     let seen = AtomicUsize::new(0);
     let on_item = || {
         seen.fetch_add(1, Ordering::Relaxed);
@@ -318,14 +325,13 @@ async fn package_sizes_reports_each_package() {
     let src = gled::remove::package_sizes(
         &lib_client(&server),
         7,
-        &mut c,
+        &mut sel,
         &Default::default(),
         &on_item,
     )
-    .await
-    .unwrap();
-    assert_eq!(c[0].size, 15);
-    assert_eq!(c[1].size, 16);
+    .await;
+    assert_eq!(sel.candidates[0].size, 15);
+    assert_eq!(sel.candidates[1].size, 16);
     assert_eq!((src.local, src.fetched), (0, 2));
     assert_eq!(seen.load(Ordering::Relaxed), 2);
 }
@@ -346,28 +352,15 @@ async fn package_sizes_uses_known_sizes_without_requests() {
         .expect(1)
         .mount(&server)
         .await;
-    let mut c: Vec<_> = [10, 11]
-        .into_iter()
-        .map(|id| gled::remove::PackageCandidate {
-            package_id: id,
-            name: "pkg".into(),
-            version: "1.0.0".into(),
-            package_type: "generic".into(),
-            created_at: "2020-01-01T00:00:00Z".into(),
-            size: 0,
-            git_ref: None,
-            status: "default".into(),
-        })
-        .collect();
+    let mut sel = selection(&[10, 11]);
     let known = std::collections::HashMap::from([(10, 1234)]);
     let calls = std::sync::atomic::AtomicUsize::new(0);
     let on_item = || {
         calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     };
-    let src = gled::remove::package_sizes(&lib_client(&server), 7, &mut c, &known, &on_item)
-        .await
-        .unwrap();
-    assert_eq!((c[0].size, c[1].size), (1234, 42));
+    let src =
+        gled::remove::package_sizes(&lib_client(&server), 7, &mut sel, &known, &on_item).await;
+    assert_eq!((sel.candidates[0].size, sel.candidates[1].size), (1234, 42));
     assert_eq!((src.local, src.fetched), (1, 1));
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
@@ -499,6 +492,190 @@ async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
     assert!(text.contains("by status: hidden 1"), "{text}");
     assert!(
         text.contains("generic/tool 0.9.0 (2026-01-01, feature/x, 7 B, hidden)"),
+        "{text}"
+    );
+    assert!(text.contains("Total: 1 package version(s)"), "{text}");
+}
+
+// ADR-0019: one package's error never aborts sizing. 404 = already gone (dropped from the
+// candidates), anything else = size unknown (kept as a candidate).
+#[tokio::test]
+async fn package_sizes_survives_missing_and_failing_packages() {
+    let server = MockServer::start().await;
+    let files = |id: i64, r: ResponseTemplate| {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/v4/projects/7/packages/{id}/package_files"
+            )))
+            .respond_with(r)
+    };
+    files(
+        1,
+        ResponseTemplate::new(200).set_body_json(json!([{"size": 9}])),
+    )
+    .mount(&server)
+    .await;
+    files(
+        2,
+        ResponseTemplate::new(404).set_body_json(json!({"message": "404 Not found"})),
+    )
+    .mount(&server)
+    .await;
+    files(
+        3,
+        ResponseTemplate::new(400).set_body_json(json!({"message": "bad"})),
+    )
+    .mount(&server)
+    .await;
+    let mut sel = selection(&[1, 2, 3]);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let on_item = || {
+        calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
+    let src = gled::remove::package_sizes(
+        &lib_client(&server),
+        7,
+        &mut sel,
+        &Default::default(),
+        &on_item,
+    )
+    .await;
+    let ids: Vec<i64> = sel.candidates.iter().map(|c| c.package_id).collect();
+    assert_eq!(ids, [1, 3], "the gone package is no longer a candidate");
+    assert_eq!(sel.candidates[0].size, 9);
+    assert_eq!(sel.gone.len(), 1);
+    assert_eq!(sel.gone[0].package_id, 2);
+    assert_eq!(sel.gone[0].version, "1.0.2");
+    assert_eq!(sel.size_unknown.len(), 1);
+    assert_eq!(sel.size_unknown[0].package_id, 3);
+    assert_eq!(src.fetched, 1);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 3);
+}
+
+// Owner's report against 0.18.0: with --all, pending_destruction packages that GitLab purges
+// (package_files -> 404) aborted the whole run. Now: pending ones are reported, a vanished
+// candidate is "already gone", a 404 on DELETE is "already gone", and the rest is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packages_all_survives_packages_being_purged() {
+    use wiremock::matchers::query_param;
+    let t = T::new().await;
+    let pkg = |id: i64, version: &str, status: &str| {
+        json!({"id": id, "name": "tool", "package_type": "generic", "version": version,
+               "status": status, "created_at": "2026-01-01T00:00:00Z"})
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/packages"))
+        .and(query_param("status", "pending_destruction"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            // Newer than everything: must not use up the --keep-latest slot.
+            json!({"id": 11706, "name": "tool", "package_type": "generic", "version": "9.9.9",
+                   "status": "pending_destruction", "created_at": "2026-11-01T00:00:00Z"}),
+        ])))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/packages"))
+        .and(query_param("status", "hidden"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            pkg(11704, "0.1.0", "hidden"), // vanishes: files 404
+            pkg(11705, "0.2.0", "hidden"), // files ok, DELETE 404
+        ])))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    for id in [11706, 11704] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/v4/projects/1/packages/{id}/package_files"
+            )))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({"message": "404 Not found"})),
+            )
+            .with_priority(1)
+            .mount(&t.server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/packages/11705/package_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"size": 3}])))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/projects/1/packages/11705"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"message": "404 Not found"})))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+
+    let args = ["remove", "packages", "--older-than", "1s", "--all"];
+    let out = t.gled().args(args).arg("--dry-run").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("already pending deletion on GitLab: 1 version(s)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("already gone (404), skipped: 1 version(s)"),
+        "{text}"
+    );
+    assert!(text.contains("11704 tool 0.1.0 (hidden)"), "{text}");
+    assert!(text.contains("kept: 1 newest version(s)"), "{text}");
+    // 1.1.0 (the newest real version) is kept; 1.0.0 and 0.2.0 are candidates.
+    assert!(text.contains("Total: 2 package version(s)"), "{text}");
+    assert!(
+        !text.contains("generic/tool 1.1.0"),
+        "newest real version kept: {text}"
+    );
+
+    let (code, v) = t.json(&[args.as_slice(), &["--yes"]].concat());
+    assert_eq!(code, Some(0), "{v:#}");
+    let r = &v[0]["result"];
+    assert_eq!(r["deleted"], 1, "{v:#}");
+    assert_eq!(r["gone"][0][0], 11705, "{v:#}");
+    assert!(r["failed"].as_array().unwrap().is_empty(), "{v:#}");
+    assert_eq!(v[0]["packages"]["already_pending"], 1);
+    let deletes = t.deletes().await;
+    assert!(
+        !deletes
+            .iter()
+            .any(|d| d.ends_with("/11706") || d.ends_with("/11704")),
+        "{deletes:?}"
+    );
+}
+
+// ADR-0019: a size that cannot be read (not 404) keeps the run going but exits 4.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packages_unknown_size_is_a_partial_failure() {
+    let t = T::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/packages/1/package_files"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"message": "bad"})))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    // Local sizes from the last pull would hide the error; forget them.
+    let store = gled::store::Store::open(&t.tmp.path().join("web/.gled/gled.db")).unwrap();
+    store
+        .conn()
+        .execute("UPDATE packages SET size = NULL", [])
+        .unwrap();
+    let out = t
+        .gled()
+        .args(["remove", "packages", "--older-than", "1s", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(4), "{text}");
+    assert!(
+        text.contains("WARNING: size unknown (counted as 0): 1 version(s)"),
         "{text}"
     );
     assert!(text.contains("Total: 1 package version(s)"), "{text}");
