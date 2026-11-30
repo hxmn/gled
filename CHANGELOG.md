@@ -6,6 +6,15 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-11-30
+
+### Fixed
+
+- `gled remove packages` no longer spends minutes to hours sizing packages (plan 0018). Sizes come
+  from the last `gled pull`, and only packages published since then are fetched, concurrently
+  (up to `api.concurrency`). The preview says how many sizes came from the last pull. Sizes are
+  only shown in the preview and the freed total; they never change what is deleted.
+
 ## [0.17.0] - 2026-11-30
 
 ### Added
