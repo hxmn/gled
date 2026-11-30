@@ -22,6 +22,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0015](0015-follow.md) | `gled follow`, the live activity monitor | Done |
 | [0016](0016-list.md) | `gled list` / `gled ls` | Done |
 | [0017](0017-remove-progress.md) | Progress output for `gled remove` | Done |
+| [0018](0018-faster-package-sizing.md) | Faster package sizing in `gled remove packages` | Done |
 
 ## Template
 

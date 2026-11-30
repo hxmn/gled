@@ -313,10 +313,84 @@ async fn package_sizes_reports_each_package() {
     let on_item = || {
         seen.fetch_add(1, Ordering::Relaxed);
     };
-    gled::remove::package_sizes(&lib_client(&server), 7, &mut c, &on_item)
-        .await
-        .unwrap();
+    let src = gled::remove::package_sizes(
+        &lib_client(&server),
+        7,
+        &mut c,
+        &Default::default(),
+        &on_item,
+    )
+    .await
+    .unwrap();
     assert_eq!(c[0].size, 15);
     assert_eq!(c[1].size, 16);
+    assert_eq!((src.local, src.fetched), (0, 2));
     assert_eq!(seen.load(Ordering::Relaxed), 2);
+}
+
+// Plan 0018: sizes known from the last pull are not fetched again.
+#[tokio::test]
+async fn package_sizes_uses_known_sizes_without_requests() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/7/packages/10/package_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/7/packages/11/package_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"size": 42}])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut c: Vec<_> = [10, 11]
+        .into_iter()
+        .map(|id| gled::remove::PackageCandidate {
+            package_id: id,
+            name: "pkg".into(),
+            version: "1.0.0".into(),
+            package_type: "generic".into(),
+            created_at: "2020-01-01T00:00:00Z".into(),
+            size: 0,
+        })
+        .collect();
+    let known = std::collections::HashMap::from([(10, 1234)]);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let on_item = || {
+        calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
+    let src = gled::remove::package_sizes(&lib_client(&server), 7, &mut c, &known, &on_item)
+        .await
+        .unwrap();
+    assert_eq!((c[0].size, c[1].size), (1234, 42));
+    assert_eq!((src.local, src.fetched), (1, 1));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packages_preview_uses_sizes_from_last_pull() {
+    let t = T::new().await;
+    let files_requests = || async {
+        t.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path().ends_with("/package_files"))
+            .count()
+    };
+    let before = files_requests().await;
+    let out = t
+        .gled()
+        .args(["remove", "packages", "--older-than", "1s", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("sizes: 1 from the last pull, 0 fetched"),
+        "{text}"
+    );
+    assert_eq!(files_requests().await, before, "no package_files requests");
 }

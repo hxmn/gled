@@ -18,7 +18,7 @@ use crate::config::{Config, registry};
 use crate::exit::{Exit, ExitError};
 use crate::output::human_size;
 use crate::remove::{
-    self, ArtifactOpts, ArtifactSelection, Deleted, PackageOpts, PackageSelection,
+    self, ArtifactOpts, ArtifactSelection, Deleted, PackageOpts, PackageSelection, SizeSource,
 };
 use crate::session::{self, Target};
 use crate::ui;
@@ -91,6 +91,8 @@ struct Unit {
     client: Client,
     pid: u64,
     sel: Sel,
+    /// Where package sizes came from (default for artifacts).
+    sizes: SizeSource,
 }
 
 impl Unit {
@@ -322,6 +324,7 @@ fn select(
             )
         })?;
     let client = session::client(&cfg, &target, cred.token)?;
+    let mut sizes = SizeSource::default();
     let sel = match cmd {
         RemoveCmd::Artifacts(a) => {
             let jobs = fetch_all(ctx, &client, w::project_jobs(pid), pb, &label, "jobs")?;
@@ -368,10 +371,13 @@ fn select(
             if let Some(pb) = pb {
                 pb.set_message(format!("{label}: sizing packages 0/{n}"));
             }
-            ctx.block_on(remove::package_sizes(
+            // Sizes from the last pull; only packages published since then are fetched.
+            let known = remove::local_package_sizes(&store)?;
+            sizes = ctx.block_on(remove::package_sizes(
                 &client,
                 pid,
                 &mut s.candidates,
+                &known,
                 &on_item,
             ))?;
             Sel::Packages(s)
@@ -383,6 +389,7 @@ fn select(
         client,
         pid,
         sel,
+        sizes,
     })
 }
 
@@ -484,6 +491,12 @@ fn render_preview(
                     continue;
                 }
                 out.push(format!("  {}: {n} {what}, {}", u.label, human_size(size)));
+                if u.sizes.local > 0 {
+                    out.push(format!(
+                        "    sizes: {} from the last pull, {} fetched",
+                        u.sizes.local, u.sizes.fetched
+                    ));
+                }
                 for c in s.candidates.iter().take(20) {
                     out.push(format!(
                         "    {}/{} {} ({}, {})",

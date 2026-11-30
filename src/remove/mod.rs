@@ -1,6 +1,6 @@
 //! `gled remove artifacts|packages --older-than`: select, preview and delete (plan 0010, ADR-0009).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use globset::{Glob, GlobMatcher};
 use serde::Serialize;
@@ -307,26 +307,63 @@ pub async fn delete_packages(
     out
 }
 
-/// Fill in package sizes from their files (one request per candidate), calling `on_item` after
-/// each package.
+/// Package sizes recorded by the last `gled pull` (sum of the package's file sizes), by id.
+pub fn local_package_sizes(store: &Store) -> crate::store::Result<HashMap<i64, u64>> {
+    let mut stmt = store
+        .conn()
+        .prepare("SELECT id, size FROM packages WHERE size IS NOT NULL")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (id, size) = row?;
+        out.insert(id, u64::try_from(size).unwrap_or(0));
+    }
+    Ok(out)
+}
+
+/// Where the candidate sizes came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SizeSource {
+    /// Taken from `known` (the local DB).
+    pub local: usize,
+    /// Fetched from the package files endpoint.
+    pub fetched: usize,
+}
+
+/// Fill in package sizes: from `known` when present, otherwise from the package's files (one
+/// paginated request each, run concurrently and bounded by the client's per-host limit).
+/// Calls `on_item` once per package.
 pub async fn package_sizes(
     client: &Client,
     pid: u64,
     c: &mut [PackageCandidate],
+    known: &HashMap<i64, u64>,
     on_item: OnItem<'_>,
-) -> crate::api::Result<()> {
-    for p in c.iter_mut() {
-        let files = client
-            .pager(crate::api::endpoints::data::package_files(
-                pid,
-                p.package_id,
-            ))
-            .all()
-            .await?;
-        p.size = files.iter().filter_map(|f| f["size"].as_u64()).sum();
+) -> crate::api::Result<SizeSource> {
+    let mut src = SizeSource::default();
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, p) in c.iter_mut().enumerate() {
+        if let Some(&size) = known.get(&p.package_id) {
+            p.size = size;
+            src.local += 1;
+            on_item();
+            continue;
+        }
+        let client = client.clone();
+        let req = crate::api::endpoints::data::package_files(pid, p.package_id);
+        set.spawn(async move { (idx, client.pager(req).all().await) });
+    }
+    while let Some(joined) = set.join_next().await {
+        // A panicked task is a bug in this module; report it as size 0 instead of aborting.
+        let Ok((idx, files)) = joined else {
+            on_item();
+            continue;
+        };
+        c[idx].size = files?.iter().filter_map(|f| f["size"].as_u64()).sum();
+        src.fetched += 1;
         on_item();
     }
-    Ok(())
+    Ok(src)
 }
 
 #[cfg(test)]
