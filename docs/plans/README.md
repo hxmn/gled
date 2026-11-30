@@ -23,6 +23,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0016](0016-list.md) | `gled list` / `gled ls` | Done |
 | [0017](0017-remove-progress.md) | Progress output for `gled remove` | Done |
 | [0018](0018-faster-package-sizing.md) | Faster package sizing in `gled remove packages` | Done |
+| [0019](0019-remove-packages-all-and-ref.md) | `gled remove packages --all` and `--ref` | Done |
 
 ## Template
 

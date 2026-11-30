@@ -222,7 +222,12 @@ owner only.
 
 **Packages**
 - `GET /projects/:id/packages`: `package_type`, `package_name`, `order_by=created_at`, `sort`
-  (**defaults to asc**), `status`.
+  (**defaults to asc**), `status`, `include_versionless`.
+  - **Without `status` only `default`, `deprecated` and `error` packages are returned.** `hidden`,
+    `processing` and `pending_destruction` need their own `status=` request, and versionless
+    packages need `include_versionless=true` (`gled remove packages --all` does both, ADR-0018).
+  - `pipeline` (object, with `ref`) is the pipeline that built the package; absent for packages
+    published outside CI. The `pipelines` array is deprecated (16.1).
 - Files: `GET …/packages/:pid/package_files` (`size`, `file_sha256`).
 - `DELETE …/packages/:pid` returns 204, or 403 under protection rules.
 - Deleting single package files can leave packages corrupted, so gled doesn't do it.

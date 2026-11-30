@@ -112,6 +112,7 @@ gled config set repo.path ~/src/web && gled mr create --push && gled mr checkout
 gled sql "SELECT author, avg(hours_to_merge) FROM v_merge_requests WHERE state = 'merged' GROUP BY author"
 gled report ci --ref main --since 30d
 gled remove artifacts --older-than 30d --dry-run
+gled remove packages --older-than 14d --all --ref '!master' --dry-run   # every status, all refs but master
 ```
 
 ## Live monitor

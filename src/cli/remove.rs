@@ -54,7 +54,7 @@ pub struct Common {
 pub struct ArtifactArgs {
     #[command(flatten)]
     pub common: Common,
-    /// Only jobs whose ref matches GLOB
+    /// Only jobs whose ref matches GLOB; a leading ! inverts it (--ref '!main')
     #[arg(long = "ref", value_name = "GLOB")]
     pub git_ref: Option<String>,
     /// Only jobs whose name matches GLOB
@@ -75,10 +75,21 @@ pub struct PackageArgs {
     /// Only packages whose name matches GLOB
     #[arg(long, value_name = "GLOB")]
     pub name: Option<String>,
-    /// Keep the newest N versions of every package regardless of age
+    /// Keep the newest N versions of every package regardless of age (and of --ref)
     #[arg(long, value_name = "N", default_value_t = 1)]
     pub keep_latest: usize,
+    /// Only packages built by a pipeline whose ref matches GLOB; a leading ! inverts it
+    /// (--ref '!master' also matches packages published outside CI)
+    #[arg(long = "ref", value_name = "GLOB")]
+    pub git_ref: Option<String>,
+    /// Scan every package: also hidden, processing, pending_destruction and versionless ones,
+    /// which GitLab leaves out of its default listing
+    #[arg(long)]
+    pub all: bool,
 }
+
+/// Extra package listings for `--all`: statuses GitLab leaves out without a `status` filter.
+const HIDDEN_STATUSES: [&str; 3] = ["hidden", "processing", "pending_destruction"];
 
 enum Sel {
     Artifacts(ArtifactSelection),
@@ -337,27 +348,34 @@ fn select(
             Sel::Artifacts(remove::select_artifacts(&jobs, &opts).map_err(ExitError::usage)?)
         }
         RemoveCmd::Packages(p) => {
-            let pkgs = match fetch_all(
-                ctx,
-                &client,
-                w::packages(pid, p.package_type.as_deref()),
-                pb,
-                &label,
-                "packages",
-            ) {
-                Ok(v) => v,
-                Err(e)
-                    if e.status().map(|s| s.as_u16()) == Some(404)
-                        || e.status().map(|s| s.as_u16()) == Some(403) =>
-                {
-                    Vec::new()
+            let ty = p.package_type.as_deref();
+            let mut listings = vec![(None, "packages".to_string())];
+            if p.all {
+                listings.extend(
+                    HIDDEN_STATUSES.map(|st| (Some(st), format!("packages with status {st}"))),
+                );
+            }
+            let mut lists = Vec::new();
+            for (status, what) in listings {
+                let req = w::packages(pid, ty, status, p.all);
+                match fetch_all(ctx, &client, req, pb, &label, &what) {
+                    Ok(v) => lists.push(v),
+                    // Package registry disabled, or no access to it: nothing to delete.
+                    Err(e)
+                        if e.status().map(|s| s.as_u16()) == Some(404)
+                            || e.status().map(|s| s.as_u16()) == Some(403) =>
+                    {
+                        break;
+                    }
+                    Err(e) => return Err(e.into()),
                 }
-                Err(e) => return Err(e.into()),
-            };
+            }
+            let pkgs = remove::merge_by_id(lists);
             let opts = PackageOpts {
                 cutoff,
                 keep_latest: p.keep_latest,
                 name_glob: p.name.clone(),
+                ref_glob: p.git_ref.clone(),
             };
             let mut s = remove::select_packages(&pkgs, &opts).map_err(ExitError::usage)?;
             let n = s.candidates.len();
@@ -497,14 +515,36 @@ fn render_preview(
                         u.sizes.local, u.sizes.fetched
                     ));
                 }
+                if n > 0 {
+                    out.push(format!(
+                        "    by ref: {}",
+                        breakdown(
+                            s.candidates
+                                .iter()
+                                .map(|c| (c.git_ref.as_deref().unwrap_or("-"), c.size))
+                        )
+                    ));
+                }
+                if s.candidates.iter().any(|c| c.status != "default") {
+                    out.push(format!(
+                        "    by status: {}",
+                        breakdown(s.candidates.iter().map(|c| (c.status.as_str(), c.size)))
+                    ));
+                }
                 for c in s.candidates.iter().take(20) {
                     out.push(format!(
-                        "    {}/{} {} ({}, {})",
+                        "    {}/{} {} ({}, {}, {}{})",
                         c.package_type,
                         c.name,
                         c.version,
                         &c.created_at[..c.created_at.len().min(10)],
-                        human_size(c.size)
+                        c.git_ref.as_deref().unwrap_or("no ref"),
+                        human_size(c.size),
+                        if c.status == "default" {
+                            String::new()
+                        } else {
+                            format!(", {}", c.status)
+                        }
                     ));
                 }
                 if s.candidates.len() > 20 {

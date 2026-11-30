@@ -205,13 +205,27 @@ pub fn delete_package(pid: u64, package_id: i64) -> Request {
     Request::delete(format!("projects/{pid}/packages/{package_id}"))
 }
 
-/// <https://docs.gitlab.com/api/packages/#list-packages>
-pub fn packages(pid: u64, package_type: Option<&str>) -> Request {
+/// <https://docs.gitlab.com/api/packages/#for-a-project>
+///
+/// Without `status`, GitLab returns only `default`, `deprecated` and `error` packages; versionless
+/// packages need `include_versionless=true`.
+pub fn packages(
+    pid: u64,
+    package_type: Option<&str>,
+    status: Option<&str>,
+    include_versionless: bool,
+) -> Request {
     let mut r = Request::get(format!("projects/{pid}/packages"))
         .query("order_by", "created_at")
         .query("sort", "desc");
     if let Some(t) = package_type {
         r = r.query("package_type", t);
+    }
+    if let Some(st) = status {
+        r = r.query("status", st);
+    }
+    if include_versionless {
+        r = r.query("include_versionless", "true");
     }
     r
 }

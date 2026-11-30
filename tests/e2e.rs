@@ -625,6 +625,33 @@ fn remove_artifacts_and_packages() {
         "artifacts must be gone: {after}"
     );
 
+    // ADR-0018: --all lists every status (each status= request must be accepted) and versionless
+    // packages; the newest version stays kept.
+    let (code, out) = run(&[
+        "-C",
+        web_s,
+        "--json",
+        "remove",
+        "packages",
+        "--older-than",
+        "1s",
+        "--name",
+        &name,
+        "--all",
+        "--ref",
+        "!no-such-branch",
+        "--dry-run",
+    ]);
+    assert_eq!(code, Some(0), "{out}");
+    let preview: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let candidates = preview[0]["packages"]["candidates"].as_array().unwrap();
+    assert!(!candidates.is_empty(), "{out}");
+    assert!(candidates.iter().all(|c| c["status"] == "default"), "{out}");
+    assert!(
+        candidates.iter().all(|c| c["version"] != "2.0.0"),
+        "newest kept: {out}"
+    );
+
     let (code, out) = run(&[
         "-C",
         web_s,

@@ -307,6 +307,8 @@ async fn package_sizes_reports_each_package() {
             package_type: "generic".into(),
             created_at: "2020-01-01T00:00:00Z".into(),
             size: 0,
+            git_ref: None,
+            status: "default".into(),
         })
         .collect();
     let seen = AtomicUsize::new(0);
@@ -353,6 +355,8 @@ async fn package_sizes_uses_known_sizes_without_requests() {
             package_type: "generic".into(),
             created_at: "2020-01-01T00:00:00Z".into(),
             size: 0,
+            git_ref: None,
+            status: "default".into(),
         })
         .collect();
     let known = std::collections::HashMap::from([(10, 1234)]);
@@ -393,4 +397,109 @@ async fn packages_preview_uses_sizes_from_last_pull() {
         "{text}"
     );
     assert_eq!(files_requests().await, before, "no package_files requests");
+}
+
+// ADR-0018: `--all` also lists the statuses GitLab hides by default, plus versionless packages;
+// `--ref` filters by the building pipeline's ref.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
+    use wiremock::matchers::query_param;
+    let t = T::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/packages"))
+        .and(query_param("status", "hidden"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": 9, "name": "tool", "package_type": "generic", "version": "0.9.0",
+            "status": "hidden", "created_at": "2026-01-01T00:00:00Z",
+            "pipeline": {"id": 77, "ref": "feature/x", "status": "success"}
+        }])))
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/1/packages/9/package_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"size": 7}])))
+        .mount(&t.server)
+        .await;
+    let package_queries = || async {
+        t.server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/api/v4/projects/1/packages")
+            .map(|r| r.url.query().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+
+    // Default: one listing, no status filter, hidden package not seen.
+    let before = package_queries().await.len();
+    let (_, v) = t.json(&["remove", "packages", "--older-than", "1s", "--dry-run"]);
+    let ids: Vec<i64> = v[0]["packages"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["package_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [1], "{v:#}");
+    let q = package_queries().await;
+    assert_eq!(q.len() - before, 1);
+    assert!(!q.last().unwrap().contains("status="), "{q:?}");
+
+    // --all: default + hidden + processing + pending_destruction, all with versionless.
+    let before = package_queries().await.len();
+    let (code, v) = t.json(&[
+        "remove",
+        "packages",
+        "--older-than",
+        "1s",
+        "--dry-run",
+        "--all",
+    ]);
+    assert_eq!(code, Some(0), "{v:#}");
+    let q = package_queries().await[before..].to_vec();
+    assert_eq!(q.len(), 4, "{q:?}");
+    assert!(
+        q.iter().all(|q| q.contains("include_versionless=true")),
+        "{q:?}"
+    );
+    for st in ["hidden", "processing", "pending_destruction"] {
+        assert!(
+            q.iter().any(|q| q.contains(&format!("status={st}"))),
+            "{st}: {q:?}"
+        );
+    }
+    let c = v[0]["packages"]["candidates"].as_array().unwrap();
+    let hidden = c
+        .iter()
+        .find(|c| c["package_id"] == 9)
+        .expect("hidden package listed");
+    assert_eq!(hidden["status"], "hidden");
+    assert_eq!(hidden["ref"], "feature/x");
+    assert_eq!(hidden["size"], 7);
+    assert_eq!(c.len(), 2, "merged without duplicates: {v:#}");
+
+    // --ref narrows to the feature branch; the preview names the refs.
+    let out = t
+        .gled()
+        .args([
+            "remove",
+            "packages",
+            "--older-than",
+            "1s",
+            "--dry-run",
+            "--all",
+        ])
+        .args(["--ref", "feature/*"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("by ref: feature/x 1"), "{text}");
+    assert!(text.contains("by status: hidden 1"), "{text}");
+    assert!(
+        text.contains("generic/tool 0.9.0 (2026-01-01, feature/x, 7 B, hidden)"),
+        "{text}"
+    );
+    assert!(text.contains("Total: 1 package version(s)"), "{text}");
 }

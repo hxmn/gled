@@ -25,6 +25,29 @@ fn glob(p: Option<&str>) -> Result<Option<GlobMatcher>, String> {
     .transpose()
 }
 
+/// A ref glob; a leading `!` inverts it (`!main` = every ref but main, refless items included).
+struct RefFilter {
+    matcher: GlobMatcher,
+    negate: bool,
+}
+
+impl RefFilter {
+    fn new(p: Option<&str>) -> Result<Option<Self>, String> {
+        let Some(p) = p else { return Ok(None) };
+        let (negate, pat) = match p.strip_prefix('!') {
+            Some(rest) => (true, rest),
+            None => (false, p),
+        };
+        Ok(glob(Some(pat))?.map(|matcher| Self { matcher, negate }))
+    }
+
+    /// Whether an item with this ref (`None` = no ref) is selected.
+    fn selects(&self, git_ref: Option<&str>) -> bool {
+        let m = git_ref.is_some_and(|r| self.matcher.is_match(r));
+        m != self.negate
+    }
+}
+
 /// Artifact selection options.
 #[derive(Debug, Clone)]
 pub struct ArtifactOpts {
@@ -76,7 +99,7 @@ fn has_artifacts(job: &Value) -> bool {
 
 /// Pick the jobs whose artifacts should be deleted.
 pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactSelection, String> {
-    let ref_glob = glob(opts.ref_glob.as_deref())?;
+    let ref_glob = RefFilter::new(opts.ref_glob.as_deref())?;
     let job_glob = glob(opts.job_glob.as_deref())?;
     // Latest successful pipeline per ref.
     let mut latest: BTreeMap<String, i64> = BTreeMap::new();
@@ -101,7 +124,9 @@ pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactS
         }
         let git_ref = j["ref"].as_str().unwrap_or_default().to_string();
         let name = j["name"].as_str().unwrap_or_default().to_string();
-        if ref_glob.as_ref().is_some_and(|g| !g.is_match(&git_ref))
+        if ref_glob
+            .as_ref()
+            .is_some_and(|g| !g.selects(Some(&git_ref)))
             || job_glob.as_ref().is_some_and(|g| !g.is_match(&name))
         {
             continue;
@@ -132,6 +157,8 @@ pub struct PackageOpts {
     pub cutoff: jiff::Timestamp,
     pub keep_latest: usize,
     pub name_glob: Option<String>,
+    /// Applied after `keep_latest`, so the newest versions are kept whatever their ref.
+    pub ref_glob: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -142,6 +169,10 @@ pub struct PackageCandidate {
     pub package_type: String,
     pub created_at: String,
     pub size: u64,
+    /// Ref of the pipeline that built it; `None` when published outside CI.
+    #[serde(rename = "ref")]
+    pub git_ref: Option<String>,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -151,9 +182,28 @@ pub struct PackageSelection {
     pub kept_latest: usize,
 }
 
+/// The ref of the pipeline that built a package: `pipeline.ref`, else the deprecated
+/// `pipelines[0].ref`.
+pub fn package_ref(p: &Value) -> Option<&str> {
+    p.pointer("/pipeline/ref")
+        .and_then(Value::as_str)
+        .or_else(|| p.pointer("/pipelines/0/ref").and_then(Value::as_str))
+}
+
+/// Concatenate package listings, dropping repeated ids (first one wins).
+pub fn merge_by_id(lists: Vec<Vec<Value>>) -> Vec<Value> {
+    let mut seen = BTreeSet::new();
+    lists
+        .into_iter()
+        .flatten()
+        .filter(|p| p["id"].as_i64().is_none_or(|id| seen.insert(id)))
+        .collect()
+}
+
 /// Pick package versions to delete (sizes are filled in later from package files).
 pub fn select_packages(pkgs: &[Value], opts: &PackageOpts) -> Result<PackageSelection, String> {
     let name_glob = glob(opts.name_glob.as_deref())?;
+    let ref_glob = RefFilter::new(opts.ref_glob.as_deref())?;
     let mut groups: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
     for p in pkgs {
         let name = p["name"].as_str().unwrap_or_default().to_string();
@@ -177,6 +227,10 @@ pub fn select_packages(pkgs: &[Value], opts: &PackageOpts) -> Result<PackageSele
             if created >= opts.cutoff {
                 continue;
             }
+            let git_ref = package_ref(p);
+            if ref_glob.as_ref().is_some_and(|g| !g.selects(git_ref)) {
+                continue;
+            }
             sel.candidates.push(PackageCandidate {
                 package_id: p["id"].as_i64().unwrap_or_default(),
                 name: name.clone(),
@@ -184,6 +238,8 @@ pub fn select_packages(pkgs: &[Value], opts: &PackageOpts) -> Result<PackageSele
                 package_type: ty.clone(),
                 created_at: created.to_string(),
                 size: 0,
+                git_ref: git_ref.map(str::to_string),
+                status: p["status"].as_str().unwrap_or("default").to_string(),
             });
         }
     }
@@ -490,6 +546,7 @@ mod tests {
             cutoff: cutoff(),
             keep_latest: 1,
             name_glob: None,
+            ref_glob: None,
         };
         let s = select_packages(&pkgs, &opts).unwrap();
         let ids: BTreeSet<i64> = s.candidates.iter().map(|c| c.package_id).collect();
@@ -509,5 +566,127 @@ mod tests {
             ..opts
         };
         assert_eq!(select_packages(&pkgs, &lib).unwrap().candidates.len(), 1);
+    }
+
+    fn ids(s: &PackageSelection) -> BTreeSet<i64> {
+        s.candidates.iter().map(|c| c.package_id).collect()
+    }
+
+    // ADR-0018: refs come from `pipeline` (or the deprecated `pipelines`); `--ref` supports `!`
+    // and is applied after `--keep-latest`.
+    #[test]
+    fn package_ref_filter() {
+        let p = |id: i64, at: &str, pipeline: Value| {
+            let mut v = json!({"id": id, "name": "tool", "package_type": "generic",
+                "version": format!("1.{id}"), "created_at": at, "status": "default"});
+            if !pipeline.is_null() {
+                v.as_object_mut()
+                    .unwrap()
+                    .extend(pipeline.as_object().unwrap().clone());
+            }
+            v
+        };
+        let pkgs = vec![
+            p(
+                1,
+                "2026-08-01T00:00:00Z",
+                json!({"pipeline": {"ref": "master"}}),
+            ),
+            p(
+                2,
+                "2026-08-02T00:00:00Z",
+                json!({"pipeline": {"ref": "feature/a"}}),
+            ),
+            p(
+                3,
+                "2026-08-03T00:00:00Z",
+                json!({"pipelines": [{"ref": "feature/b"}]}),
+            ),
+            p(4, "2026-08-04T00:00:00Z", Value::Null), // published outside CI
+            p(
+                5,
+                "2026-08-05T00:00:00Z",
+                json!({"pipeline": {"ref": "feature/c"}}),
+            ), // newest: kept
+        ];
+        let opts = |r: Option<&str>| PackageOpts {
+            cutoff: cutoff(),
+            keep_latest: 1,
+            name_glob: None,
+            ref_glob: r.map(str::to_string),
+        };
+        let all = select_packages(&pkgs, &opts(None)).unwrap();
+        assert_eq!(ids(&all), BTreeSet::from([1, 2, 3, 4]));
+        let refs: Vec<Option<&str>> = all
+            .candidates
+            .iter()
+            .map(|c| c.git_ref.as_deref())
+            .collect();
+        assert!(
+            refs.contains(&Some("feature/b")),
+            "pipelines[0].ref fallback"
+        );
+        assert!(refs.contains(&None));
+
+        let feature = select_packages(&pkgs, &opts(Some("feature/*"))).unwrap();
+        assert_eq!(
+            ids(&feature),
+            BTreeSet::from([2, 3]),
+            "5 stays kept as newest"
+        );
+        assert_eq!(feature.kept_latest, 1);
+
+        let not_master = select_packages(&pkgs, &opts(Some("!master"))).unwrap();
+        assert_eq!(
+            ids(&not_master),
+            BTreeSet::from([2, 3, 4]),
+            "refless packages included"
+        );
+
+        assert!(select_packages(&pkgs, &opts(Some("["))).is_err());
+    }
+
+    #[test]
+    fn artifact_ref_negation() {
+        let jobs = vec![
+            job(
+                1,
+                "build",
+                "main",
+                10,
+                "failed",
+                "2026-08-01T00:00:00Z",
+                &[("archive", 5)],
+            ),
+            job(
+                2,
+                "build",
+                "dev",
+                11,
+                "failed",
+                "2026-08-01T00:00:00Z",
+                &[("archive", 5)],
+            ),
+        ];
+        let opts = ArtifactOpts {
+            cutoff: cutoff(),
+            keep_latest_per_ref: false,
+            ref_glob: Some("!main".into()),
+            job_glob: None,
+        };
+        let s = select_artifacts(&jobs, &opts).unwrap();
+        let ids: Vec<i64> = s.candidates.iter().map(|c| c.job_id).collect();
+        assert_eq!(ids, [2]);
+    }
+
+    #[test]
+    fn merge_by_id_drops_repeats() {
+        let merged = merge_by_id(vec![
+            vec![json!({"id": 1, "status": "default"}), json!({"id": 2})],
+            vec![json!({"id": 1, "status": "hidden"}), json!({"id": 3})],
+        ]);
+        let ids: Vec<i64> = merged.iter().filter_map(|p| p["id"].as_i64()).collect();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(merged[0]["status"], "default", "first listing wins");
     }
 }
