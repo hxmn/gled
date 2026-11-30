@@ -62,7 +62,7 @@ pub fn query(
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<Table> {
     let mut stmt = store.conn().prepare(sql)?;
-    let columns: Vec<String> = stmt.column_names().iter().map(|c| c.to_string()).collect();
+    let columns: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
     let n = columns.len();
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
