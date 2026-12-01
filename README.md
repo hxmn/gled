@@ -93,8 +93,15 @@ flowchart LR
 
 ## Install
 
+**Homebrew** (macOS and Linux), with bash, zsh and fish completions:
+
+```sh
+brew install hxmn/taps/gled
+```
+
 **Prebuilt binaries.** Every [release](https://github.com/hxmn/gled/releases) ships binaries for
-Linux and macOS, on x86_64 and aarch64.
+Linux and macOS, on x86_64 and aarch64. On Linux, the `-musl` archives are static and run on any
+distribution; the `-gnu` ones need glibc 2.39 or newer.
 
 **From source** (Rust 1.95+):
 
