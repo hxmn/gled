@@ -1,36 +1,120 @@
-# gled: GitLab EDitor
+<div align="center">
 
-gled mirrors a GitLab project, group or whole instance into a local directory:
+# gled
 
-- **Database.** Every MR, issue, discussion, wiki page, label, milestone, branch, tag, release,
-  pipeline, job, environment, deployment, CI variable (keys only by default) and package goes into
-  a SQLite database.
-- **Editable files.** MRs, issues, wiki pages, labels and milestones become markdown and YAML files
-  you (or a coding agent) can edit.
-- **Push.** `gled push` sends your edits back, after showing a plan and asking.
-- **Merge.** `gled pull` merges remote changes into your edits, much as git does.
-- **On top of that:**
-  - glab-style actions (approve, merge, comment, run pipelines, follow job logs, check out MR
-    branches)
-  - offline SQL and reports
-  - cleanup of stale artifacts and packages
+### GitLab, as files.
 
-It works with GitLab 18.0 and newer (CE and EE), self-managed or gitlab.com, on Linux and macOS.
+Mirror a GitLab project, group or whole instance into a local directory.<br>
+Edit MRs and issues as markdown, push changes back, query everything offline with SQL.
+
+[![CI](https://github.com/hxmn/gled/actions/workflows/ci.yml/badge.svg)](https://github.com/hxmn/gled/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hxmn/gled?sort=semver&color=blue)](https://github.com/hxmn/gled/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-green)](#license)
+[![Rust](https://img.shields.io/badge/rust-1.95%2B-orange?logo=rust)](https://www.rust-lang.org)
+[![GitLab](https://img.shields.io/badge/GitLab-18.0%2B-FC6D26?logo=gitlab&logoColor=white)](https://docs.gitlab.com)
+
+[Install](#install) · [Quick start](#quick-start) · [Workspace](#the-workspace) · [Commands](#commands) · [Live monitor](#live-monitor) · [Safety](#safety) · [Agents](#built-for-coding-agents)
+
+</div>
+
+---
+
+```sh
+gled init                                  # mirror a project, group or instance
+$EDITOR mrs/active/12-add-login-page.md    # relabel, reply to a thread, resolve it
+gled push                                  # see the plan, confirm, done
+```
+
+## Why gled
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**🗂️ Everything local**<br>
+MRs, issues, discussions, wiki, labels, milestones, branches, tags, releases, pipelines, jobs,
+environments, deployments, CI variables (keys only by default) and packages, in one SQLite
+database.
+
+</td>
+<td width="50%" valign="top">
+
+**✍️ Edit as files**<br>
+MRs, issues, wiki pages, labels and milestones become markdown and YAML. Use your editor, `grep`,
+`sed`, or a coding agent.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**🔁 A git-like round trip**<br>
+`status`, `diff`, `push`, `pull`. Remote changes merge into your local edits, and conflicts are
+marked, not lost.
+
+</td>
+<td valign="top">
+
+**📊 Offline analysis**<br>
+Read-only SQL over stable `v_*` views, plus built-in reports for MR flow, issues, CI and storage.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**⚡ glab-style actions**<br>
+Approve, merge, comment, run and retry pipelines, follow job logs, check out MR branches.
+
+</td>
+<td valign="top">
+
+**📡 Live monitor**<br>
+A terminal UI that streams MRs, pipelines, jobs and deployments across a whole group, with job
+logs and confirmed actions.
+
+</td>
+</tr>
+</table>
+
+Works with **GitLab 18.0+** (CE and EE), self-managed or gitlab.com, on **Linux and macOS**.
+
+## How it works
+
+```mermaid
+flowchart LR
+    GL[(GitLab)] -- "gled pull" --> DB[(".gled/ SQLite")]
+    DB -- render --> F["mrs/ · issues/ · wiki/<br>labels.yaml · milestones.yaml"]
+    F -- "you or an agent edit" --> F
+    F -- "gled status / diff" --> P{{"plan"}}
+    P -- "gled push (confirm)" --> GL
+    DB -- "gled sql / report" --> A["offline analysis"]
+```
 
 ## Install
 
-Every release on [GitHub](https://github.com/hxmn/gled/releases) has binaries for Linux and macOS
-(x86_64 and aarch64). To build from source (Rust 1.95+):
+**Prebuilt binaries.** Every [release](https://github.com/hxmn/gled/releases) ships binaries for
+Linux and macOS, on x86_64 and aarch64.
+
+**From source** (Rust 1.95+):
 
 ```sh
 cargo install --git https://github.com/hxmn/gled
 ```
 
-From a clone, `make install` also installs completions for your login shell: bash
-(`~/.local/share/bash-completion/completions`), zsh (a user directory already in your `$fpath`,
-such as oh-my-zsh's `custom/completions`) or fish (`~/.config/fish/completions`). Use
-`COMPLETIONS_SHELL=zsh` to choose the shell, `NO_COMPLETIONS=1` to skip them, or
-`make completions` on its own. By hand: `gled completions zsh > "${fpath[1]}/_gled"`.
+<details>
+<summary><b>Shell completions</b></summary>
+
+From a clone, `make install` also installs completions for your login shell:
+
+- bash: `~/.local/share/bash-completion/completions`
+- zsh: a user directory already in your `$fpath`, such as oh-my-zsh's `custom/completions`
+- fish: `~/.config/fish/completions`
+
+`COMPLETIONS_SHELL=zsh` picks the shell, `NO_COMPLETIONS=1` skips them, and `make completions`
+runs that step alone. By hand: `gled completions zsh > "${fpath[1]}/_gled"`.
+
+</details>
 
 ## Quick start
 
@@ -45,7 +129,8 @@ gled push          # shows the plan, asks, applies it
 gled pull          # later: fetch updates; merges with any local edits
 ```
 
-Scripted setup (CI, agents):
+<details>
+<summary><b>Scripted setup (CI, agents)</b></summary>
 
 ```sh
 echo "$TOKEN" | gled --no-input init web --url https://gitlab.example.com \
@@ -53,6 +138,8 @@ echo "$TOKEN" | gled --no-input init web --url https://gitlab.example.com \
 gled --no-input init acme --url https://gitlab.example.com --token-env GITLAB_TOKEN \
     --group acme --exclude 'acme/legacy-*'     # a whole group, one directory per project
 ```
+
+</details>
 
 ## The workspace
 
@@ -65,20 +152,22 @@ wiki/<slug>.md                  wiki pages
 labels.yaml, milestones.yaml
 ```
 
-An MR file has YAML front matter (title, state, draft, labels, milestone, assignees, reviewers,
-…), then the description, then every discussion thread. In a thread you can:
+An MR file has YAML front matter (title, state, draft, labels, milestone, assignees, reviewers, …),
+then the description, then every discussion thread. In a thread you can:
+
 - reply under `<!-- gled:reply -->`
 - tick `[x]` to resolve it
 - edit your own comments
 
 New comments go under `<!-- gled:new -->`. The full format is in [docs/format.md](docs/format.md).
 
-Group and instance roots mirror the namespace tree, and commands run there apply to every
-project.
+> [!TIP]
+> Group and instance roots mirror the namespace tree, and commands run there apply to every
+> project below.
 
 ## Commands
 
-| | |
+| Command | What it does |
 |---|---|
 | `gled init [DIR]` | Bind a directory to a project (`--project`/`--search`), a group (`--group`) or the instance (`--instance`). Every prompt has a flag. |
 | `gled pull [--only GROUPS] [--full]` | Fetch data. Incremental after the first run. Merges remote changes into edited files. Shows live progress on a terminal (`-q` hides it). |
@@ -96,21 +185,33 @@ project.
 | `gled config list\|get\|set\|unset [--global]` | Settings ([docs/config.md](docs/config.md)) |
 | `gled --version`, `--changelog`, `--full-changelog`, `--agents`, `completions SHELL` | Meta |
 
-Examples:
+Global flags: `--json` for machine-readable output, `-C DIR` to run elsewhere (like git),
+`--no-input` to never prompt, `-q`/`-v` for less or more on stderr.
+
+### Recipes
 
 ```sh
-gled mr list --state all --label backend
+# Find things
 gled ls                                              # every resource with its row count
+gled mr list --state all --label backend
 gled ls jobs --status failed --ref 'release/*' --since 7d
 gled ls artifacts --larger-than 50MiB --sort size:desc --columns +expire_at
 gled ls mrs --reviewer alice --where 'detailed_merge_status=mergeable'
 gled ls pipelines --remote --status running          # live from GitLab, nothing stored
+
+# Act
 gled mr approve 12 && gled mr merge 12 --squash
 gled ci run --ref main --var DEPLOY=1 && gled job log 345 --follow
-gled follow --only pipeline,job --mine
 gled config set repo.path ~/src/web && gled mr create --push && gled mr checkout 12
+
+# Watch
+gled follow --only pipeline,job --mine
+
+# Analyze
 gled sql "SELECT author, avg(hours_to_merge) FROM v_merge_requests WHERE state = 'merged' GROUP BY author"
 gled report ci --ref main --since 30d
+
+# Clean up
 gled remove artifacts --older-than 30d --dry-run
 gled remove packages --older-than 14d --all --ref '!master' --dry-run   # every status, all refs but master
 ```
@@ -129,6 +230,9 @@ MRs, issues, comments, pushes, pipelines, jobs and deployments.
 │ 14:01:58 » comment  api  !45 bob: Should this be async?                                    │
 ```
 
+<details>
+<summary><b>Keys</b></summary>
+
 | Keys | |
 |---|---|
 | `j` `k` `g` `G` | Move; `g` returns to the live top |
@@ -139,12 +243,17 @@ MRs, issues, comments, pushes, pipelines, jobs and deployments.
 | `Tab`, `[` `]`, `Enter`, `z` | Log panel: focus, switch tabs, fold a section, zoom |
 | `p` `t` `b` `?` `q` | Pause, relative times, bell, all keys, quit |
 
+</details>
+
 Without a terminal, or with `--json`, it prints one line (or JSON object) per event instead:
 `gled --json follow --only pipeline,job --for 10m | jq …`. Fetched data is written into the
 workspace as it arrives (`--no-write` turns that off). `--websocket` (experimental) adds GitLab's
 WebSocket subscriptions, so pipeline and job changes show within seconds.
 
 ## Safety
+
+> [!IMPORTANT]
+> Nothing changes on GitLab without a plan and a confirmation.
 
 - **Confirmation.** Everything that changes GitLab shows what it will do and asks first. Scripts
   pass `--yes`. Merges and deletions in `push` additionally need `--allow-merge` /
@@ -160,7 +269,8 @@ WebSocket subscriptions, so pipeline and job changes show within seconds.
   keyring, or in `~/.config/gled/hosts.toml`. You choose at `init`. `GLED_TOKEN` and `GITLAB_TOKEN`
   override it.
 
-## Exit codes
+<details>
+<summary><b>Exit codes</b></summary>
 
 | Code | Meaning |
 |------|---------|
@@ -171,10 +281,23 @@ WebSocket subscriptions, so pipeline and job changes show within seconds.
 | 4 | Partial failure (some operations or projects failed, or items changed remotely) |
 | 5 | Blocked by conflicts or invalid files |
 
-## Coding agents
+</details>
 
-Run `gled --agents` in a workspace. It writes `AGENTS.md`, a guide that teaches Claude Code,
-Codex and others how to drive and test gled safely.
+## Built for coding agents
+
+Run `gled --agents` in a workspace. It writes an `AGENTS.md` that teaches Claude Code, Codex and
+others how to drive gled safely: the ground rules (`--no-input`, `--json`, `--dry-run`), how to edit
+MR and issue files and their discussions, how to query the data, and how to test changes safely.
+
+## Documentation
+
+| | |
+|---|---|
+| [docs/format.md](docs/format.md) | File format of MRs, issues, wiki pages, labels and milestones |
+| [docs/config.md](docs/config.md) | Every config key, its scope and default |
+| [docs/schema.md](docs/schema.md) | The SQL views for `gled sql` |
+| [docs/adrs](docs/adrs/README.md) | Architecture decisions |
+| [CHANGELOG.md](CHANGELOG.md) | Release history (also `gled --changelog`) |
 
 ## Development
 
@@ -189,9 +312,8 @@ make check     # the full pre-commit gate (scripts/check.sh)
 make e2e       # end-to-end tests against a throwaway GitLab in Docker
 ```
 
-Conventions are in [AGENTS.md](AGENTS.md), decisions in [docs/adrs](docs/adrs/README.md), plans in
-[docs/plans](docs/plans/README.md), the GitLab API notes in [docs/reference](docs/reference/), and
-the performance baseline in
+Conventions are in [AGENTS.md](AGENTS.md), plans in [docs/plans](docs/plans/README.md), the GitLab
+API notes in [docs/reference](docs/reference/), and the performance baseline in
 [docs/reference/performance.md](docs/reference/performance.md).
 
 ## License
