@@ -45,6 +45,13 @@ jobs:
             os: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+          # Static, for hosts whose glibc is older than the runner's 2.39 (Ubuntu 22.04, Debian 12,
+          # RHEL 9): SQLite is bundled and TLS is rustls, so musl leaves nothing dynamic. The
+          # Homebrew tap (hxmn/homebrew-taps) installs these on Linux.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
           - target: aarch64-apple-darwin
             os: macos-15
           - target: x86_64-apple-darwin
@@ -58,7 +65,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      - name: musl C compiler, for the bundled SQLite and aws-lc
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: The static binary runs on an old distribution
+        if: contains(matrix.target, 'musl')
+        run: |
+          docker run --rm -v "$PWD/target/${{ matrix.target }}/release:/bin-under-test:ro" \
+            debian:11 /bin-under-test/gled --version
       - name: Package
         shell: bash
         run: |
