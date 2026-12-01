@@ -6,6 +6,16 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-01
+
+### Added
+
+- Static Linux binaries: releases now include `x86_64-unknown-linux-musl` and
+  `aarch64-unknown-linux-musl` archives, which run on any distribution. The `-gnu` ones need
+  glibc 2.39 or newer.
+- Homebrew: `brew install hxmn/taps/gled` installs the release binary with bash, zsh and fish
+  completions, on macOS and Linux.
+
 ## [0.19.1] - 2026-11-30
 
 ### Fixed
