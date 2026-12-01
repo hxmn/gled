@@ -96,7 +96,7 @@ flowchart LR
 **Homebrew** (macOS and Linux), with bash, zsh and fish completions:
 
 ```sh
-brew install hxmn/taps/gled
+brew install hxmn/tap/gled
 ```
 
 **Prebuilt binaries.** Every [release](https://github.com/hxmn/gled/releases) ships binaries for

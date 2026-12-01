@@ -47,7 +47,7 @@ jobs:
             os: ubuntu-24.04-arm
           # Static, for hosts whose glibc is older than the runner's 2.39 (Ubuntu 22.04, Debian 12,
           # RHEL 9): SQLite is bundled and TLS is rustls, so musl leaves nothing dynamic. The
-          # Homebrew tap (hxmn/homebrew-taps) installs these on Linux.
+          # Homebrew tap (hxmn/homebrew-tap) installs these on Linux.
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
           - target: aarch64-unknown-linux-musl
