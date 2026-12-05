@@ -372,9 +372,32 @@ impl Client {
         if let Some(t) = until {
             let now = Instant::now();
             if t > now {
+                tracing::debug!(
+                    "rate limit: waiting {} ms before the next request",
+                    (t - now).as_millis()
+                );
                 tokio::time::sleep(t - now).await;
             }
         }
+    }
+
+    /// A request slot; waits longer than 100 ms are logged (they mean the slots are busy).
+    async fn permit(&self, method: &Method, url: &Url) -> tokio::sync::SemaphorePermit<'_> {
+        let asked = Instant::now();
+        let permit = self
+            .inner
+            .sem
+            .acquire()
+            .await
+            .expect("semaphore is never closed");
+        let waited = asked.elapsed();
+        if waited > Duration::from_millis(100) {
+            tracing::debug!(
+                "{method} {url}: waited {} ms for a request slot",
+                waited.as_millis()
+            );
+        }
+        permit
     }
 
     /// Send a request with retries; returns the response or a typed error.
@@ -387,12 +410,7 @@ impl Client {
             attempt += 1;
             self.throttle().await;
             let outcome = {
-                let _permit = self
-                    .inner
-                    .sem
-                    .acquire()
-                    .await
-                    .expect("semaphore is never closed");
+                let _permit = self.permit(&method, &url).await;
                 let started = Instant::now();
                 self.inner.requests.fetch_add(1, Ordering::Relaxed);
                 let mut rb = self.inner.http.request(method.clone(), url.clone());
@@ -418,7 +436,14 @@ impl Client {
                         );
                         bytes.map(|b| Ok((status, headers, final_url, b)))
                     }
-                    Err(e) => Ok(Err(e)),
+                    Err(e) => {
+                        tracing::debug!(
+                            "{method} {} -> {e} ({} ms)",
+                            url,
+                            started.elapsed().as_millis()
+                        );
+                        Ok(Err(e))
+                    }
                 }
             };
 
@@ -593,13 +618,13 @@ impl Client {
     /// GET a plain-text body (e.g. a job log); invalid UTF-8 is replaced.
     pub async fn get_text(&self, req: &Request) -> Result<String> {
         let url = self.url_for(req)?;
-        let _permit = self
-            .inner
-            .sem
-            .acquire()
-            .await
-            .expect("semaphore is never closed");
+        let _permit = self.permit(&Method::GET, &url).await;
         self.inner.requests.fetch_add(1, Ordering::Relaxed);
+        let started = Instant::now();
+        let fail = |e: reqwest::Error| {
+            tracing::debug!("GET {url} -> {e} ({} ms)", started.elapsed().as_millis());
+            ApiError::transport("GET", url.as_str(), e)
+        };
         let resp = self
             .inner
             .http
@@ -607,12 +632,15 @@ impl Client {
             .header(header::ACCEPT, "text/plain, */*")
             .send()
             .await
-            .map_err(|e| ApiError::transport("GET", url.as_str(), e))?;
+            .map_err(fail)?;
         let status = resp.status();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| ApiError::transport("GET", url.as_str(), e))?;
+        let bytes = resp.bytes().await.map_err(fail)?;
+        tracing::debug!(
+            "GET {url} -> {} ({} ms, {} bytes)",
+            status.as_u16(),
+            started.elapsed().as_millis(),
+            bytes.len()
+        );
         if !status.is_success() {
             let body = parse_body(&bytes).unwrap_or(Value::Null);
             return Err(ApiError::from_response(
