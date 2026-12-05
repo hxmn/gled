@@ -6,6 +6,15 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-05
+
+### Fixed
+
+- `gled follow` no longer runs out of file descriptors in group and instance workspaces (plan
+  0024). It kept every project's database open (3 descriptors each), so about 80 initialized
+  projects exhausted macOS's default limit of 256. Job logs then failed with "nodename nor
+  servname provided" and `o` with "Too many open files". At most 16 databases are open now.
+
 ## [0.20.0] - 2026-12-05
 
 ### Added
