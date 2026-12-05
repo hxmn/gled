@@ -6,6 +6,15 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-05
+
+### Fixed
+
+- `gled follow` no longer shows hundreds of old feed events after a quiet start (plan 0025). When
+  nothing happened within `--since`, the second poll fetched the feed without the cutoff.
+- `gled follow` keeps the stream in time order: an event that arrives late goes to its place
+  instead of the top. Rows from another day show their date (`Oct 21 18:42`).
+
 ## [0.20.1] - 2026-12-05
 
 ### Fixed
