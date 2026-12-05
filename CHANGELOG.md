@@ -6,6 +6,27 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-05
+
+### Added
+
+- `gled follow`: `d` opens a debug pane with gled's diagnostics as they happen: requests with
+  status and duration, retries, waits for a request slot or the rate limit, poll durations, and
+  job-log steps and errors (plan 0023).
+- Debug logs (`-vv`, `GLED_LOG=gled=debug`) for request slot waits, rate-limit pauses, failed
+  requests and job-log downloads.
+
+### Fixed
+
+- `gled follow`: a job log no longer stays on "fetching the log…" forever. Fetch errors show in
+  the tab. Transient errors are retried every 3 s. 401, 403 and 404 stop the watcher, and opening
+  the job again restarts it. Each fetch has a 15 s deadline.
+- `gled follow`: a job log opens right away, even while a slow poll runs (large group or
+  instance workspaces).
+- `gled follow`: a request gives up after 15 s (or `api.timeout`, if lower) and two attempts,
+  instead of retrying for minutes. The next poll retries anyway.
+- `gled follow`: warnings no longer garble the TUI. They go to the debug pane.
+
 ## [0.19.3] - 2026-12-05
 
 ### Fixed

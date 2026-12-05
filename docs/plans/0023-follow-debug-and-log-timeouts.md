@@ -1,6 +1,6 @@
 # Plan 0023: `gled follow` debug pane and stricter job-log timeouts
 
-- Status: In progress
+- Status: Done (0.20.0, 2026-12-05)
 - Milestone: ad hoc (owner request, bug fix)
 - Target version: 0.20.0
 - Related ADRs: ADR-0016 (follow), plan 0015
@@ -94,10 +94,11 @@ reversible implementation choices:
 
 ## Acceptance criteria
 
-- [ ] `d` shows a live debug pane with requests, durations, retries and watcher steps.
-- [ ] A job log never stays on "fetching the log…" without an explanation after 15 s.
-- [ ] Opening a log doesn't wait for a running poll.
-- [ ] `scripts/check.sh` passes.
+- [x] `d` shows a live debug pane with requests, durations, retries and watcher steps.
+- [x] A job log never stays on "fetching the log…" without an explanation after 15 s.
+- [x] Opening a log doesn't wait for a running poll.
+- [x] `scripts/check.sh` passes.
+- [ ] The owner finds the cause of the stuck tab on macOS with `d` (pending).
 
 ## Out of scope
 
