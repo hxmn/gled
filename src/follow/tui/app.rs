@@ -128,6 +128,8 @@ pub struct Tab {
     pub follow: bool,
     pub loaded: bool,
     pub finished: bool,
+    /// The last fetch failed: the message, and whether the watcher keeps trying.
+    pub error: Option<(String, bool)>,
     bytes: usize,
 }
 
@@ -147,6 +149,7 @@ impl Tab {
             follow: true,
             loaded: false,
             finished: false,
+            error: None,
             bytes: 0,
         }
     }
@@ -156,6 +159,7 @@ impl Tab {
     }
 
     pub fn apply(&mut self, c: &LogChunk) {
+        self.error = None;
         self.status = c.status.clone();
         self.finished = c.finished;
         let first = !self.loaded;
@@ -443,6 +447,15 @@ impl App {
             Msg::Log(c) => {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.job_id == c.job_id) {
                     t.apply(&c);
+                }
+            }
+            Msg::LogError {
+                job_id,
+                error,
+                retrying,
+            } => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.job_id == job_id) {
+                    t.error = Some((error, retrying));
                 }
             }
             Msg::Action { ok, message } => self.toast(message, ok),
@@ -812,8 +825,19 @@ impl App {
         self.focus = Focus::Log;
         if let Some(i) = self.tabs.iter().position(|t| t.job_id == job_id) {
             self.tab = i;
+            let t = &mut self.tabs[i];
+            // The watcher gave up: opening the job again restarts it.
+            if t.error.as_ref().is_some_and(|(_, retrying)| !retrying) {
+                t.error = None;
+                tracing::debug!("job {job_id}: log requested again");
+                self.outbox.push(Command::WatchJob {
+                    project_id: t.project_id,
+                    job_id,
+                });
+            }
             return;
         }
+        tracing::debug!("job {job_id}: log requested");
         self.tabs.push(Tab::new(e));
         self.tab = self.tabs.len() - 1;
         self.outbox.push(Command::WatchJob {

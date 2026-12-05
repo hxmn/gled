@@ -69,7 +69,16 @@ pub enum Msg {
     Status(Status),
     Warning(String),
     Log(LogChunk),
-    Action { ok: bool, message: String },
+    /// A job-log fetch failed; `retrying`: the watcher keeps trying (else it stopped).
+    LogError {
+        job_id: i64,
+        error: String,
+        retrying: bool,
+    },
+    Action {
+        ok: bool,
+        message: String,
+    },
 }
 
 /// Server-changing requests from the TUI (ADR-0016 "full actions"; confirmed by the UI).
@@ -138,7 +147,6 @@ pub struct Engine {
     dirty: BTreeSet<u64>,
     last_materialize: Option<Instant>,
     mine: HashSet<(u64, Kind, i64)>,
-    watched: HashMap<i64, JoinHandle<()>>,
     websocket: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -222,7 +230,6 @@ impl Engine {
             dirty: BTreeSet::new(),
             last_materialize: None,
             mine,
-            watched: HashMap::new(),
             websocket: None,
         }
     }
@@ -238,13 +245,41 @@ impl Engine {
 
     /// Run until the receiver of `tx` is dropped.
     pub async fn run(mut self, tx: mpsc::Sender<Msg>, mut cmds: Option<mpsc::Receiver<Command>>) {
+        let mut logs = Watchers::new(self.client.clone(), tx.clone());
+        // Commands that arrived during a poll and wait for it to end.
+        let mut queued: std::collections::VecDeque<Command> = std::collections::VecDeque::new();
         loop {
             let started = Instant::now();
+            let requests = self.client.request_count();
+            tracing::debug!("poll #{}: start", self.tick);
             let mut out = Vec::new();
             let mut last_error = None;
-            if let Err(e) = self.poll(&mut out).await {
+            // Job logs open while a (possibly slow) poll runs; other commands wait for it.
+            let polled = {
+                let poll = self.poll(&mut out);
+                tokio::pin!(poll);
+                loop {
+                    tokio::select! {
+                        r = &mut poll => break r,
+                        c = next_cmd(&mut cmds) => match c {
+                            Command::WatchJob { project_id, job_id } => logs.watch(project_id, job_id),
+                            Command::UnwatchJob(id) => logs.unwatch(id),
+                            other => queued.push_back(other),
+                        },
+                    }
+                }
+            };
+            if let Err(e) = polled {
+                tracing::debug!("poll #{}: {e}", self.tick);
                 last_error = Some(e);
             }
+            tracing::debug!(
+                "poll #{}: done in {} ms, {} events, {} requests",
+                self.tick,
+                started.elapsed().as_millis(),
+                out.len(),
+                self.client.request_count() - requests
+            );
             self.materialize(false).await;
             // One batch mixes sources (feed, pipelines, jobs); show it in time order.
             out.sort_by_cached_key(|e| e.at.parse::<jiff::Timestamp>().ok());
@@ -270,34 +305,28 @@ impl Engine {
             // Wait for the next tick, handling commands meanwhile.
             let deadline = tokio::time::Instant::from_std(started + self.cfg.interval);
             loop {
-                let cmd = match cmds.as_mut() {
-                    Some(rx) => tokio::select! {
+                let cmd = match queued.pop_front() {
+                    Some(c) => Some(c),
+                    None => tokio::select! {
                         _ = tokio::time::sleep_until(deadline) => None,
-                        c = rx.recv() => match c {
-                            Some(c) => Some(c),
-                            None => { cmds = None; continue; }
-                        },
+                        c = next_cmd(&mut cmds) => Some(c),
                     },
-                    None => {
-                        tokio::time::sleep_until(deadline).await;
-                        None
-                    }
                 };
                 match cmd {
                     None => break,
-                    Some(Command::Wake) => break,
+                    Some(Command::Wake) => {
+                        tracing::debug!("wake-up: polling now");
+                        break;
+                    }
                     Some(Command::Shutdown) => {
+                        logs.stop_all();
                         self.shutdown().await;
                         return;
                     }
                     Some(Command::WatchJob { project_id, job_id }) => {
-                        self.watch_job(project_id, job_id, tx.clone())
+                        logs.watch(project_id, job_id)
                     }
-                    Some(Command::UnwatchJob(id)) => {
-                        if let Some(h) = self.watched.remove(&id) {
-                            h.abort();
-                        }
-                    }
+                    Some(Command::UnwatchJob(id)) => logs.unwatch(id),
                     Some(Command::Act(req)) => {
                         let (ok, message) = self.act(req).await;
                         if tx.send(Msg::Action { ok, message }).await.is_err() {
@@ -309,13 +338,11 @@ impl Engine {
             }
             self.tick += 1;
         }
+        logs.stop_all();
         self.shutdown().await;
     }
 
     async fn shutdown(&mut self) {
-        for (_, h) in self.watched.drain() {
-            h.abort();
-        }
         self.materialize(true).await;
     }
 
@@ -672,47 +699,6 @@ impl Engine {
         self.last_materialize = Some(Instant::now());
     }
 
-    /// Follow a job's log: poll the trace every 3 s while it runs, then once more.
-    fn watch_job(&mut self, pid: u64, job_id: i64, tx: mpsc::Sender<Msg>) {
-        if self.watched.contains_key(&job_id) {
-            return;
-        }
-        let client = self.client.clone();
-        let handle = tokio::spawn(async move {
-            let mut last_len = usize::MAX;
-            let mut last_status = String::new();
-            loop {
-                let status = match client.send(&a::job(pid, job_id)).await {
-                    Ok(r) => r.body["status"].as_str().unwrap_or("").to_string(),
-                    Err(e) => {
-                        let _ = tx.send(Msg::Warning(format!("job {job_id}: {e}"))).await;
-                        return;
-                    }
-                };
-                let text = client
-                    .get_text(&a::job_trace(pid, job_id))
-                    .await
-                    .unwrap_or_default();
-                let done = finished(&status);
-                if text.len() != last_len || status != last_status || done {
-                    last_len = text.len();
-                    last_status = status.clone();
-                    let chunk = LogChunk {
-                        job_id,
-                        text,
-                        status,
-                        finished: done,
-                    };
-                    if tx.send(Msg::Log(chunk)).await.is_err() || done {
-                        return;
-                    }
-                }
-                tokio::time::sleep(Duration::from_secs(3)).await;
-            }
-        });
-        self.watched.insert(job_id, handle);
-    }
-
     /// Execute a confirmed action; returns (ok, message).
     async fn act(&mut self, req: ActionReq) -> (bool, String) {
         use crate::api::endpoints::write as w;
@@ -809,5 +795,420 @@ impl Engine {
             _ => {}
         }
         (ok, message)
+    }
+}
+
+/// The next UI command; never resolves once the UI's sender is gone.
+async fn next_cmd(cmds: &mut Option<mpsc::Receiver<Command>>) -> Command {
+    loop {
+        match cmds {
+            Some(rx) => match rx.recv().await {
+                Some(c) => return c,
+                None => *cmds = None,
+            },
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// Deadline of one job-log fetch (status and trace, retries included), plan 0023.
+pub const LOG_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// Pause between job-log fetches while the job runs (and after a failed fetch).
+const LOG_EVERY: Duration = Duration::from_secs(3);
+
+/// Job-log watchers by job id. Kept outside [`Engine`] so the UI's commands reach it while a
+/// poll runs.
+struct Watchers {
+    client: Client,
+    tx: mpsc::Sender<Msg>,
+    tasks: HashMap<i64, JoinHandle<()>>,
+}
+
+impl Watchers {
+    fn new(client: Client, tx: mpsc::Sender<Msg>) -> Self {
+        Self {
+            client,
+            tx,
+            tasks: HashMap::new(),
+        }
+    }
+
+    /// Start watching, unless a watcher for the job still runs (a stopped one is replaced).
+    fn watch(&mut self, pid: u64, job_id: i64) {
+        if self.tasks.get(&job_id).is_some_and(|h| !h.is_finished()) {
+            tracing::debug!("job {job_id}: already watched");
+            return;
+        }
+        tracing::debug!("job {job_id}: watching the log (project {pid})");
+        let handle = tokio::spawn(watch_log(
+            self.client.clone(),
+            pid,
+            job_id,
+            self.tx.clone(),
+            LOG_FETCH_TIMEOUT,
+            LOG_EVERY,
+        ));
+        self.tasks.insert(job_id, handle);
+    }
+
+    fn unwatch(&mut self, job_id: i64) {
+        if let Some(h) = self.tasks.remove(&job_id) {
+            tracing::debug!("job {job_id}: stopped watching");
+            h.abort();
+        }
+    }
+
+    fn stop_all(&mut self) {
+        for (_, h) in self.tasks.drain() {
+            h.abort();
+        }
+    }
+}
+
+/// A failed job-log fetch: the message, and whether retrying can help.
+#[derive(Debug, PartialEq, Eq)]
+struct LogFailure {
+    error: String,
+    retry: bool,
+}
+
+/// 401/403/404 won't change by asking again.
+fn permanent(e: &crate::api::ApiError) -> bool {
+    matches!(e.status().map(|s| s.as_u16()), Some(401 | 403 | 404))
+}
+
+/// Follow a job's log: fetch status and trace every `every` while the job runs, then once more.
+/// Each fetch must finish within `deadline`; failures go to the UI as [`Msg::LogError`].
+async fn watch_log(
+    client: Client,
+    pid: u64,
+    job_id: i64,
+    tx: mpsc::Sender<Msg>,
+    deadline: Duration,
+    every: Duration,
+) {
+    let mut last_len = usize::MAX;
+    let mut last_status = String::new();
+    loop {
+        match fetch_log(&client, pid, job_id, deadline).await {
+            Ok((status, text)) => {
+                let done = finished(&status);
+                if text.len() != last_len || status != last_status || done {
+                    last_len = text.len();
+                    last_status = status.clone();
+                    let chunk = LogChunk {
+                        job_id,
+                        text,
+                        status,
+                        finished: done,
+                    };
+                    if tx.send(Msg::Log(chunk)).await.is_err() || done {
+                        return;
+                    }
+                }
+            }
+            Err(f) => {
+                let next = if f.retry { "retrying" } else { "giving up" };
+                tracing::debug!("job {job_id}: {}; {next}", f.error);
+                let msg = Msg::LogError {
+                    job_id,
+                    error: f.error,
+                    retrying: f.retry,
+                };
+                if tx.send(msg).await.is_err() || !f.retry {
+                    return;
+                }
+            }
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// One fetch of a job's status and trace, within `deadline`.
+async fn fetch_log(
+    client: &Client,
+    pid: u64,
+    job_id: i64,
+    deadline: Duration,
+) -> Result<(String, String), LogFailure> {
+    let started = Instant::now();
+    let late = |what: &str| LogFailure {
+        error: format!("{what}: no answer within {}s", deadline.as_secs_f32()),
+        retry: true,
+    };
+    let status = match tokio::time::timeout(deadline, client.send(&a::job(pid, job_id))).await {
+        Err(_) => return Err(late("job status")),
+        Ok(Err(e)) => {
+            return Err(LogFailure {
+                error: format!("job status: {e}"),
+                retry: !permanent(&e),
+            });
+        }
+        Ok(Ok(r)) => r.body["status"].as_str().unwrap_or("").to_string(),
+    };
+    tracing::debug!(
+        "job {job_id}: status {status} ({} ms)",
+        started.elapsed().as_millis()
+    );
+    let left = deadline.saturating_sub(started.elapsed());
+    let text = match tokio::time::timeout(left, client.get_text(&a::job_trace(pid, job_id))).await {
+        Err(_) => return Err(late("job log")),
+        // No trace (yet): an empty log.
+        Ok(Err(e)) if e.status().map(|s| s.as_u16()) == Some(404) => String::new(),
+        Ok(Err(e)) => {
+            return Err(LogFailure {
+                error: format!("job log: {e}"),
+                retry: !permanent(&e),
+            });
+        }
+        Ok(Ok(t)) => t,
+    };
+    tracing::debug!(
+        "job {job_id}: log {} bytes ({} ms)",
+        text.len(),
+        started.elapsed().as_millis()
+    );
+    Ok((status, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::api::ClientOptions;
+    use crate::secret::Secret;
+
+    const JOB: &str = "/api/v4/projects/7/jobs/9";
+    const TRACE: &str = "/api/v4/projects/7/jobs/9/trace";
+
+    fn client(server: &MockServer) -> Client {
+        let mut opts = ClientOptions::new(server.uri(), Secret::new("t"));
+        opts.retry.max_attempts = 1;
+        Client::new(opts).unwrap()
+    }
+
+    async fn job(server: &MockServer, r: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(JOB))
+            .respond_with(r)
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+
+    async fn trace(server: &MockServer, r: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(TRACE))
+            .respond_with(r)
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+
+    /// The first message of a watcher, then stop it.
+    async fn first(server: &MockServer, deadline: Duration) -> Msg {
+        let (tx, mut rx) = mpsc::channel(8);
+        let h = tokio::spawn(watch_log(
+            client(server),
+            7,
+            9,
+            tx,
+            deadline,
+            Duration::from_millis(10),
+        ));
+        let m = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("a message within 10s")
+            .expect("the watcher sends before it ends");
+        h.abort();
+        m
+    }
+
+    #[tokio::test]
+    async fn finished_job_sends_its_log() {
+        let server = MockServer::start().await;
+        job(
+            &server,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "success"})),
+        )
+        .await;
+        trace(
+            &server,
+            ResponseTemplate::new(200).set_body_string("hello\n"),
+        )
+        .await;
+        match first(&server, LOG_FETCH_TIMEOUT).await {
+            Msg::Log(c) => {
+                assert_eq!(
+                    (c.job_id, c.text.as_str(), c.finished),
+                    (9, "hello\n", true)
+                );
+            }
+            m => panic!("unexpected {m:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn forbidden_job_stops_the_watcher() {
+        let server = MockServer::start().await;
+        job(
+            &server,
+            ResponseTemplate::new(403)
+                .set_body_json(serde_json::json!({"message": "403 Forbidden"})),
+        )
+        .await;
+        let (tx, mut rx) = mpsc::channel(8);
+        watch_log(
+            client(&server),
+            7,
+            9,
+            tx,
+            LOG_FETCH_TIMEOUT,
+            Duration::from_millis(10),
+        )
+        .await;
+        match rx.recv().await {
+            Some(Msg::LogError {
+                job_id: 9,
+                error,
+                retrying: false,
+            }) => {
+                assert!(error.starts_with("job status:"), "{error}");
+                assert!(error.contains("403"), "{error}");
+            }
+            m => panic!("unexpected {m:?}"),
+        }
+        assert!(rx.recv().await.is_none(), "the watcher ended");
+    }
+
+    #[tokio::test]
+    async fn slow_job_hits_the_deadline_and_keeps_trying() {
+        let server = MockServer::start().await;
+        job(
+            &server,
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"status": "running"}))
+                .set_delay(Duration::from_secs(3)),
+        )
+        .await;
+        match first(&server, Duration::from_millis(200)).await {
+            Msg::LogError {
+                job_id: 9,
+                error,
+                retrying: true,
+            } => {
+                assert!(error.contains("no answer within 0.2s"), "{error}");
+            }
+            m => panic!("unexpected {m:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_trace_is_an_empty_log() {
+        let server = MockServer::start().await;
+        job(
+            &server,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "pending"})),
+        )
+        .await;
+        trace(
+            &server,
+            ResponseTemplate::new(404)
+                .set_body_json(serde_json::json!({"message": "404 Not Found"})),
+        )
+        .await;
+        match first(&server, LOG_FETCH_TIMEOUT).await {
+            Msg::Log(c) => assert_eq!((c.text.as_str(), c.finished), ("", false)),
+            m => panic!("unexpected {m:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn trace_server_error_is_retried() {
+        let server = MockServer::start().await;
+        job(
+            &server,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "running"})),
+        )
+        .await;
+        trace(
+            &server,
+            ResponseTemplate::new(502).set_body_string("bad gateway"),
+        )
+        .await;
+        match first(&server, LOG_FETCH_TIMEOUT).await {
+            Msg::LogError {
+                error,
+                retrying: true,
+                ..
+            } => {
+                assert!(error.starts_with("job log:"), "{error}");
+            }
+            m => panic!("unexpected {m:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn job_log_opens_while_a_slow_poll_runs() {
+        let server = MockServer::start().await;
+        job(
+            &server,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "success"})),
+        )
+        .await;
+        trace(
+            &server,
+            ResponseTemplate::new(200).set_body_string("done\n"),
+        )
+        .await;
+        // Everything the poll asks for answers slowly.
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([]))
+                    .set_delay(Duration::from_secs(2)),
+            )
+            .with_priority(10)
+            .mount(&server)
+            .await;
+        let cfg = Config {
+            interval: Duration::from_secs(60),
+            since: Duration::from_secs(3600),
+            write: false,
+            me: None,
+            web: server.uri(),
+            feed_all: false,
+            build: BuildOptions::default(),
+        };
+        let targets = vec![Target {
+            id: 7,
+            path: "acme/web".into(),
+            root: None,
+        }];
+        let engine = Engine::new(client(&server), cfg, targets);
+        let (tx, mut rx) = mpsc::channel(64);
+        let (cmd_tx, cmd_rx) = mpsc::channel(8);
+        let started = Instant::now();
+        let run = tokio::spawn(engine.run(tx, Some(cmd_rx)));
+        cmd_tx
+            .send(Command::WatchJob {
+                project_id: 7,
+                job_id: 9,
+            })
+            .await
+            .unwrap();
+        let m = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(m, Msg::Log(_)), "the log comes first, got {m:?}");
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            started.elapsed()
+        );
+        run.abort();
     }
 }

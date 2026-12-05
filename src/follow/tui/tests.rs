@@ -409,3 +409,60 @@ fn base64_encodes() {
     assert_eq!(super::base64(b"ab"), "YWI=");
     assert_eq!(super::base64(b"a"), "YQ==");
 }
+
+fn open_failed_job(a: &mut App) {
+    keys(a, " ");
+    let label = a.labels.get("job:9123").unwrap().to_string();
+    keys(a, &label);
+    assert_eq!(a.focus, Focus::Log);
+}
+
+#[test]
+fn log_error_replaces_fetching_and_reopen_rewatches() {
+    let mut a = app(false);
+    open_failed_job(&mut a);
+    a.outbox.clear();
+    a.on_msg(Msg::LogError {
+        job_id: 9123,
+        error: "job status: GET …/jobs/9123: 403 Forbidden".into(),
+        retrying: false,
+    });
+    let screen = render(&mut a, 100, 26);
+    assert!(!screen.contains("fetching the log"), "{screen}");
+    assert!(screen.contains("403 Forbidden"), "{screen}");
+    assert!(screen.contains("stopped"), "{screen}");
+    // Back to the stream, open the job again: the watcher restarts.
+    key(&mut a, KeyCode::Esc);
+    open_failed_job(&mut a);
+    assert_eq!(
+        a.outbox,
+        vec![Command::WatchJob {
+            project_id: 7,
+            job_id: 9123
+        }]
+    );
+    assert!(a.tabs[0].error.is_none());
+}
+
+#[test]
+fn retrying_log_error_does_not_rewatch_and_clears_on_success() {
+    let mut a = app(false);
+    open_failed_job(&mut a);
+    a.outbox.clear();
+    a.on_msg(Msg::LogError {
+        job_id: 9123,
+        error: "job status: no answer within 15s".into(),
+        retrying: true,
+    });
+    assert!(render(&mut a, 100, 26).contains("retrying every 3s"));
+    key(&mut a, KeyCode::Esc);
+    open_failed_job(&mut a);
+    assert!(a.outbox.is_empty());
+    a.on_msg(Msg::Log(LogChunk {
+        job_id: 9123,
+        text: LOG.into(),
+        status: "failed".into(),
+        finished: true,
+    }));
+    assert!(a.tabs[0].error.is_none());
+}

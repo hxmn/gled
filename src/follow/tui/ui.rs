@@ -333,6 +333,14 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
         _ if !app.log_query.is_empty() && focused => {
             Span::styled(format!(" /{} · n/N ", app.log_query), t.accent())
         }
+        _ if tab.loaded && tab.error.is_some() => Span::styled(
+            fit(
+                &t,
+                &format!(" ⚠ {} ", tab_error(tab)),
+                area.width.saturating_sub(4) as usize,
+            ),
+            t.state(State::Failed),
+        ),
         _ if !tab.finished && tab.loaded => Span::styled(
             " logs arrive in bursts unless the job is open in a browser ",
             t.dim(),
@@ -413,7 +421,13 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
         lines.push(line);
     }
     if !tab.loaded {
-        lines.push(Line::styled(t.sym(" fetching the log…"), t.dim()));
+        match &tab.error {
+            Some(_) => lines.push(Line::styled(
+                t.sym(&format!(" ⚠ {}", tab_error(tab))),
+                t.state(State::Failed),
+            )),
+            None => lines.push(Line::styled(t.sym(" fetching the log…"), t.dim())),
+        }
     } else if n == 0 {
         lines.push(Line::styled(" (empty log)", t.dim()));
     }
@@ -421,6 +435,15 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
     let i = app.tab;
     app.tabs[i].offset = off;
     app.log_height = h;
+}
+
+/// A tab's fetch error and what happens next.
+fn tab_error(tab: &super::app::Tab) -> String {
+    match &tab.error {
+        Some((e, true)) => format!("{e} (retrying every 3s)"),
+        Some((e, false)) => format!("{e} (stopped; ⏎ on the job tries again)"),
+        None => String::new(),
+    }
 }
 
 /// `key word  key word` hints: keys accented.
