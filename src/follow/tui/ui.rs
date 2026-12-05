@@ -25,6 +25,17 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     .areas(area);
     header(f, header_a, app);
     chips(f, chips_a, app);
+    let body = if app.debug && body.height >= 6 {
+        let dh = (body.height / 3)
+            .max(6)
+            .min(body.height.saturating_sub(3).max(6));
+        let [main, dbg] =
+            Layout::vertical([Constraint::Min(3), Constraint::Length(dh)]).areas(body);
+        debug_pane(f, dbg, app);
+        main
+    } else {
+        body
+    };
     let has_log = app.show_log && !app.tabs.is_empty();
     let log_only =
         has_log && (app.zoom || (area.height < SPLIT_MIN_HEIGHT && app.focus == Focus::Log));
@@ -116,11 +127,15 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
         .to_zoned(app.tz.clone())
         .strftime("%H:%M:%S")
         .to_string();
-    let right = vec![
+    let mut right = Vec::new();
+    if app.debug {
+        right.push(Span::styled("DEBUG   ", t.state(State::Pending)));
+    }
+    right.extend([
         state,
         Span::styled(format!("   {budget}   "), t.dim()),
         Span::raw(format!("{clock} ")),
-    ];
+    ]);
     let rw: usize = right.iter().map(|s| s.content.width()).sum();
     let room = (area.width as usize).saturating_sub(rw + 13);
     let left = vec![
@@ -446,6 +461,37 @@ fn tab_error(tab: &super::app::Tab) -> String {
     }
 }
 
+/// The newest captured diagnostics (`d`).
+fn debug_pane(f: &mut Frame, area: Rect, app: &App) {
+    let t = app.theme();
+    let h = area.height.saturating_sub(2) as usize;
+    let w = area.width.saturating_sub(3) as usize;
+    let n = app.debug_lines.len();
+    let lines: Vec<Line> = app
+        .debug_lines
+        .iter()
+        .skip(n.saturating_sub(h))
+        .map(|l| {
+            let style = if l.contains(" WARN ") || l.contains(" ERROR ") {
+                t.state(State::Failed)
+            } else {
+                t.dim()
+            };
+            Line::styled(format!(" {}", fit(&t, l, w)), style)
+        })
+        .collect();
+    let empty = lines.is_empty();
+    let b = block(app, false)
+        .title(Line::from(Span::styled(" Debug ", t.accent())))
+        .title(Line::from(format!(" {n} lines · d hide ")).right_aligned());
+    let body = if empty {
+        vec![Line::styled(" (nothing captured yet)", t.dim())]
+    } else {
+        lines
+    };
+    f.render_widget(Paragraph::new(body).block(b), area);
+}
+
 /// `key word  key word` hints: keys accented.
 fn hints(app: &App, text: &str) -> Line<'static> {
     hints_fit(app, text, usize::MAX)
@@ -495,7 +541,7 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
         (Mode::Jump(p), _) => format!("jump {p}_  type a label  Esc cancel"),
         (Mode::LogSearch, _) => "type to search  ⏎ find  Esc cancel".to_string(),
         (_, Focus::Log) => {
-            "↑↓ scroll  ⏎ fold  G follow  [/] tabs  x close  / search  r retry  e/E all  z zoom  s time  +/- size  o browser  Tab stream  ? help".to_string()
+            "↑↓ scroll  ⏎ fold  G follow  [/] tabs  x close  / search  r retry  e/E all  z zoom  s time  +/- size  o browser  d debug  Tab stream  ? help".to_string()
         }
         (_, Focus::Stream) => {
             let sel = app.selected();
@@ -508,7 +554,7 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
                 Some((Kind::Issue, _)) | Some((Kind::Comment, _)) => "⏎ details  o browser  c comment",
                 _ => "⏎ details  o browser",
             };
-            format!("{item}  R run  1-8 filter  @ mine  / search  p pause  ? help  q quit")
+            format!("{item}  R run  1-8 filter  @ mine  / search  p pause  d debug  ? help  q quit")
         }
     };
     f.render_widget(
@@ -546,6 +592,7 @@ const STREAM_KEYS: &[(&str, &str)] = &[
     ("p", "pause the display"),
     ("t", "absolute / relative times"),
     ("b", "bell on failures"),
+    ("d", "debug pane"),
     ("L / Tab", "show logs / focus logs"),
     ("q", "quit"),
 ];
@@ -563,6 +610,7 @@ const LOG_KEYS: &[(&str, &str)] = &[
     ("z", "zoom"),
     ("+ / -", "bigger / smaller panel"),
     ("r", "retry this job"),
+    ("d", "debug pane"),
     ("Tab Esc", "back to the stream"),
     ("", ""),
     ("Dialogs", ""),

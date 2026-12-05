@@ -249,6 +249,7 @@ MRs, issues, comments, pushes, pipelines, jobs and deployments.
 | `o` `y` | Open in the browser, copy the URL |
 | `Tab`, `[` `]`, `Enter`, `z` | Log panel: focus, switch tabs, fold a section, zoom |
 | `p` `t` `b` `?` `q` | Pause, relative times, bell, all keys, quit |
+| `d` | Debug pane: requests with status and timing, retries, poll durations, job-log errors |
 
 </details>
 
@@ -256,6 +257,9 @@ Without a terminal, or with `--json`, it prints one line (or JSON object) per ev
 `gled --json follow --only pipeline,job --for 10m | jq …`. Fetched data is written into the
 workspace as it arrives (`--no-write` turns that off). `--websocket` (experimental) adds GitLab's
 WebSocket subscriptions, so pipeline and job changes show within seconds.
+
+`follow` gives up on a request after 15 seconds (or `api.timeout`, if lower) and tries it twice,
+because the next poll retries anyway. A job log that can't be fetched says why in its tab.
 
 ## Safety
 

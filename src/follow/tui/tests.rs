@@ -418,6 +418,36 @@ fn open_failed_job(a: &mut App) {
 }
 
 #[test]
+fn d_toggles_the_debug_pane_in_stream_and_log() {
+    let mut a = app(false);
+    keys(&mut a, "d");
+    assert!(a.debug);
+    open_failed_job(&mut a);
+    keys(&mut a, "d");
+    assert!(!a.debug);
+}
+
+#[test]
+fn debug_lines_are_bounded() {
+    let mut a = app(false);
+    a.push_debug((0..super::app::MAX_DEBUG_LINES + 3).map(|i| format!("l{i}")));
+    assert_eq!(a.debug_lines.len(), super::app::MAX_DEBUG_LINES);
+    assert_eq!(a.debug_lines.front().unwrap(), "l3");
+}
+
+#[test]
+fn debug_pane() {
+    let mut a = app(false);
+    a.push_debug([
+        "14:02:30.101 DEBUG poll #1: start".to_string(),
+        "14:02:30.512 DEBUG GET https://gitlab.example.com/api/v4/events -> 200 (411 ms)".into(),
+        "14:02:31.002 WARN  job 9123: job status: no answer within 15s; retrying".into(),
+    ]);
+    keys(&mut a, "d");
+    insta::assert_snapshot!(render(&mut a, 100, 20));
+}
+
+#[test]
 fn log_error_replaces_fetching_and_reopen_rewatches() {
     let mut a = app(false);
     open_failed_job(&mut a);

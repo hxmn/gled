@@ -33,6 +33,8 @@ pub async fn run(
     cmds: mpsc::Sender<Command>,
     stop_after: Option<Duration>,
 ) -> anyhow::Result<()> {
+    // stderr would garble the screen: diagnostics go to the debug pane (`d`) instead.
+    crate::logging::capture::start();
     let mut terminal = ratatui::init();
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -44,6 +46,7 @@ pub async fn run(
     };
     tokio::pin!(stop);
     let result = loop {
+        app.push_debug(crate::logging::capture::take());
         if let Err(e) = terminal.draw(|f| ui::draw(f, &mut app)) {
             break Err(e.into());
         }
@@ -79,6 +82,7 @@ pub async fn run(
         }
     };
     ratatui::restore();
+    crate::logging::capture::stop();
     result
 }
 

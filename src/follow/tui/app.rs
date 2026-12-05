@@ -16,6 +16,8 @@ use crate::follow::{Filters, FollowEvent, Kind, State, excerpt};
 /// Rows kept in memory; older ones are dropped (and their labels recycled).
 pub const MAX_ROWS: usize = 5000;
 const TOAST_FOR: Duration = Duration::from_secs(4);
+/// Debug lines kept for the debug pane.
+pub const MAX_DEBUG_LINES: usize = 1000;
 
 /// Static facts about the session, from the CLI.
 #[derive(Debug, Clone)]
@@ -319,6 +321,10 @@ pub struct App {
     /// Fixed clock and zone for tests (`None`: the real clock).
     pub now: Option<jiff::Timestamp>,
     pub tz: jiff::tz::TimeZone,
+    /// `d`: show the debug pane.
+    pub debug: bool,
+    /// Captured diagnostics, oldest first (at most [`MAX_DEBUG_LINES`]).
+    pub debug_lines: VecDeque<String>,
 }
 
 impl App {
@@ -361,7 +367,16 @@ impl App {
             log_height: 10,
             now: None,
             tz: jiff::tz::TimeZone::system(),
+            debug: false,
+            debug_lines: VecDeque::new(),
         }
+    }
+
+    /// Add captured diagnostics for the debug pane.
+    pub fn push_debug(&mut self, lines: impl IntoIterator<Item = String>) {
+        self.debug_lines.extend(lines);
+        let extra = self.debug_lines.len().saturating_sub(MAX_DEBUG_LINES);
+        self.debug_lines.drain(..extra);
     }
 
     pub fn theme(&self) -> Theme {
@@ -623,6 +638,7 @@ impl App {
                 }
             }
             KeyCode::Char('t') => self.rel_time = !self.rel_time,
+            KeyCode::Char('d') => self.debug = !self.debug,
             KeyCode::Char('b') => {
                 self.bell = !self.bell;
                 let state = if self.bell { "on" } else { "off" };
@@ -748,6 +764,7 @@ impl App {
             KeyCode::Char(']') => self.tab = (self.tab + 1) % self.tabs.len(),
             KeyCode::Char('x') => self.close_tab(),
             KeyCode::Char('s') => self.show_ts = !self.show_ts,
+            KeyCode::Char('d') => self.debug = !self.debug,
             KeyCode::Char('/') => {
                 self.log_query.clear();
                 self.mode = Mode::LogSearch;
