@@ -388,7 +388,9 @@ impl Engine {
             Request::get(format!("projects/{}/events", self.targets[0].id))
         };
         req = req.query("sort", "desc").query("per_page", 100);
-        if self.first {
+        // Until the first feed event is seen (no high-water mark yet), `--since` bounds the
+        // feed. Not only on the first poll: a quiet start used to pull 500 old events next.
+        if self.hwm.is_none() {
             // `after` has day granularity (exclusive): the day before the cutoff.
             let day = self
                 .cutoff
@@ -416,7 +418,7 @@ impl Engine {
                     .get("created_at")
                     .and_then(Value::as_str)
                     .and_then(|t| t.parse().ok());
-                if self.first && at.is_some_and(|t| t < self.cutoff) {
+                if self.hwm.is_none() && at.is_some_and(|t| t < self.cutoff) {
                     break 'pages;
                 }
                 fresh.push(ev);
@@ -1115,6 +1117,61 @@ mod tests {
         assert!(engine.dbs.get(40).await.is_some());
         assert_eq!(engine.dbs.open.len(), MAX_OPEN_DBS);
         assert!(engine.dbs.get(999).await.is_none(), "no workspace, no DB");
+    }
+
+    #[tokio::test]
+    async fn quiet_start_does_not_pull_old_feed_events_later() {
+        // Regression (plan 0025): with no feed event in the --since window, the first poll left
+        // no high-water mark, and the next poll fetched the feed without the cutoff: up to 500 old
+        // events, shown above newer ones.
+        let server = MockServer::start().await;
+        let old: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/gitlab/web/events_all.json"
+        ))
+        .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/1/events"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(old))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .with_priority(10)
+            .mount(&server)
+            .await;
+        let cfg = Config {
+            interval: Duration::from_millis(50),
+            since: Duration::from_secs(3600),
+            write: false,
+            me: None,
+            web: server.uri(),
+            feed_all: false,
+            build: BuildOptions::default(),
+        };
+        let targets = vec![Target {
+            id: 1,
+            path: "gled-e2e/web".into(),
+            root: None,
+        }];
+        let engine = Engine::new(client(&server), cfg, targets);
+        let (tx, mut rx) = mpsc::channel(64);
+        let run = tokio::spawn(engine.run(tx, None));
+        let mut ticks = 0;
+        while ticks < 4 {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+                Ok(Some(Msg::Status(_))) => ticks += 1,
+                Ok(Some(Msg::Events(evs))) => {
+                    panic!(
+                        "old events after a quiet start: {:?}",
+                        evs.first().map(|e| &e.at)
+                    )
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => panic!("the engine stopped polling"),
+            }
+        }
+        run.abort();
     }
 
     #[tokio::test]
