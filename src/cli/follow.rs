@@ -115,7 +115,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
         ca_file: cfg.path("tls.ca_file"),
         insecure: cfg.bool("tls.insecure"),
     });
-    let client = session::client(&cfg, &target, cred.token)?;
+    let client = session::follow_client(&cfg, &target, cred.token)?;
     let targets = targets(&ws)?;
     if targets.is_empty() {
         return Err(ExitError::usage(format!(

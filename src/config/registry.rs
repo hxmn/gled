@@ -82,7 +82,7 @@ pub const KEYS: &[KeyDef] = &[
         ty: Type::Duration,
         default: Some("30s"),
         scope: Scope::Any,
-        doc: "Timeout for a single API request.",
+        doc: "Timeout for a single API request (`gled follow` uses at most 15s).",
     },
     KeyDef {
         name: "fetch.approvals",

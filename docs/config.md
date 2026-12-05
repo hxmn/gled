@@ -13,7 +13,7 @@ Durations look like `30s`, `90d`, `7d8h`, `2w`. Sizes look like `500KiB`, `100Mi
 | Key | Type | Default | Scope | Env var | Description |
 |-----|------|---------|-------|---------|-------------|
 | `api.concurrency` | integer 1..=64 | `8` | any | `GLED_API_CONCURRENCY` | Maximum GitLab API requests in flight per host. |
-| `api.timeout` | duration | `30s` | any | `GLED_API_TIMEOUT` | Timeout for a single API request. |
+| `api.timeout` | duration | `30s` | any | `GLED_API_TIMEOUT` | Timeout for a single API request (`gled follow` uses at most 15s). |
 | `fetch.approvals` | bool | `true` | any | `GLED_FETCH_APPROVALS` | Fetch MR approvals (one request per changed MR). |
 | `fetch.artifacts` | bool | `false` | any | `GLED_FETCH_ARTIFACTS` | Download CI job artifact archives into `.gled/blobs/`. Artifact metadata is always synced. |
 | `fetch.ci_variable_values` | bool | `false` | any | `GLED_FETCH_CI_VARIABLE_VALUES` | Also store CI/CD variable values (secrets!) in the database. By default only keys and flags are stored. |

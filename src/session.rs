@@ -62,9 +62,46 @@ pub fn client(cfg: &Config, target: &Target, token: Secret) -> Result<Client, ap
     Client::new(client_options(cfg, target, token))
 }
 
+/// `gled follow` polls every few seconds, so the next tick is its retry: one request may take at
+/// most [`FOLLOW_TIMEOUT`] (or `api.timeout` if lower) and is tried twice (plan 0023).
+pub fn follow_client(
+    cfg: &Config,
+    target: &Target,
+    token: Secret,
+) -> Result<Client, api::ApiError> {
+    Client::new(follow_options(client_options(cfg, target, token)))
+}
+
+pub const FOLLOW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn follow_options(mut opts: ClientOptions) -> ClientOptions {
+    opts.timeout = opts.timeout.min(FOLLOW_TIMEOUT);
+    opts.retry.max_attempts = opts.retry.max_attempts.min(2);
+    opts
+}
+
 /// The verified username of the token user for `host`, from the nearest workspace that has it.
 pub fn username(chain: &crate::workspace::Chain, host: &str) -> Option<String> {
     chain
         .iter()
         .find_map(|w| w.store().ok()?.cred_get(host).ok()??.username)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn follow_options_cap_timeout_and_attempts() {
+        let mut opts = ClientOptions::new("https://gitlab.example.com", Secret::new("t"));
+        opts.timeout = Duration::from_secs(30);
+        let f = follow_options(opts.clone());
+        assert_eq!(f.timeout, FOLLOW_TIMEOUT);
+        assert_eq!(f.retry.max_attempts, 2);
+        // A stricter api.timeout wins.
+        opts.timeout = Duration::from_secs(5);
+        assert_eq!(follow_options(opts).timeout, Duration::from_secs(5));
+    }
 }
