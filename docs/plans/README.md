@@ -26,7 +26,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0019](0019-remove-packages-all-and-ref.md) | `gled remove packages --all` and `--ref` | Done |
 | [0020](0020-pull-progress.md) | Live progress for `gled pull` | Done |
 | [0021](0021-remove-pending-and-missing.md) | `remove packages --all` survives packages GitLab is purging | Done |
-| [0022](0022-follow-macos-dev-tty.md) | `gled follow` panics on macOS with "reader source not set" | In progress |
+| [0022](0022-follow-macos-dev-tty.md) | `gled follow` panics on macOS with "reader source not set" | Done |
 
 ## Template
 

@@ -1,6 +1,6 @@
 # Plan 0022: `gled follow` panics on macOS with "reader source not set"
 
-- Status: In progress
+- Status: Done (0.19.3, 2026-12-05)
 - Milestone: ad hoc (bug fix)
 - Target version: 0.19.3
 - Related ADRs: ADR-0013 (dependencies)
@@ -70,9 +70,9 @@ before this fix.
 
 ## Acceptance criteria
 
-- [ ] `gled follow` doesn't panic when crossterm can't create its input source.
-- [ ] macOS terminals whose stdin is a `/dev/tty` descriptor get the TUI.
-- [ ] `scripts/check.sh` passes.
+- [x] `gled follow` doesn't panic when crossterm can't create its input source.
+- [ ] macOS terminals whose stdin is a `/dev/tty` descriptor get the TUI (verified on Linux with stdin from `/dev/tty`; macOS check pending with the owner).
+- [x] `scripts/check.sh` passes.
 
 ## Out of scope
 

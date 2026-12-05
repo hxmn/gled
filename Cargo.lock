@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "gled"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "ansi-to-tui",
  "anyhow",

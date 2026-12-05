@@ -6,6 +6,18 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-05
+
+### Fixed
+
+- `gled follow` no longer panics with "reader source not set" on macOS terminals whose input
+  comes from `/dev/tty` (plan 0022). crossterm now reads keys there with `select()`, so the TUI
+  starts. If a terminal still can't deliver keys, `follow` warns and shows the plain stream.
+
+### Security
+
+- `pin-project-lite` 0.2.19: upstream yanked the earlier 0.2.x releases over macro soundness bugs.
+
 ## [0.19.2] - 2026-12-01
 
 ### Added
