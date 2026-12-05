@@ -17,6 +17,15 @@ pub use app::{App, Effect, Setup};
 
 use super::engine::{Command, Msg};
 
+/// Check that crossterm can read keys from this terminal.
+///
+/// crossterm creates its global input reader once. If that fails (for example kqueue refusing a
+/// `/dev/tty` descriptor on macOS without the `use-dev-tty` feature), `EventStream::new()` panics
+/// with "reader source not set", while `event::poll` returns this error instead (plan 0022).
+pub fn input_available() -> std::io::Result<()> {
+    crossterm::event::poll(Duration::ZERO).map(|_| ())
+}
+
 /// Run the TUI until `q`, Ctrl-C or `stop_after`.
 pub async fn run(
     mut app: App,

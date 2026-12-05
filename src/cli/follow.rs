@@ -140,7 +140,20 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
     };
     let json = ctx.out.json;
     let quiet = ctx.global.quiet;
-    let interactive = !json && std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
+    let interactive = match choose_mode(
+        json,
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+        tui::input_available,
+    ) {
+        Mode::Tui => true,
+        Mode::Plain { warning } => {
+            if let (Some(w), false) = (warning, quiet) {
+                eprintln!("warning: {w}");
+            }
+            false
+        }
+    };
     let setup = interactive.then(|| tui::Setup {
         title: match ws.kind {
             WsKind::Project => targets[0].path.clone(),
@@ -239,6 +252,37 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
     })
 }
 
+/// How `follow` shows events.
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    Tui,
+    /// The line-per-event stream; `warning` says why the TUI was skipped on a terminal.
+    Plain {
+        warning: Option<String>,
+    },
+}
+
+/// The TUI needs terminals on both ends and a working key reader. `probe` runs only when the TUI
+/// would otherwise be picked, so `--json` and pipes never touch the tty.
+fn choose_mode(
+    json: bool,
+    stdin_tty: bool,
+    stdout_tty: bool,
+    probe: impl FnOnce() -> std::io::Result<()>,
+) -> Mode {
+    if json || !stdin_tty || !stdout_tty {
+        return Mode::Plain { warning: None };
+    }
+    match probe() {
+        Ok(()) => Mode::Tui,
+        Err(e) => Mode::Plain {
+            warning: Some(format!(
+                "cannot read keys from this terminal ({e}); showing the plain stream"
+            )),
+        },
+    }
+}
+
 /// Let the engine write pending files; don't hang on a slow GitLab.
 async fn shutdown(cmds: mpsc::Sender<engine::Command>, engine: tokio::task::JoinHandle<()>) {
     let _ = cmds.send(engine::Command::Shutdown).await;
@@ -289,4 +333,43 @@ fn targets(ws: &workspace::Workspace) -> Result<Vec<Target>> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn never() -> std::io::Result<()> {
+        panic!("the key reader must not be probed")
+    }
+
+    #[test]
+    fn json_and_pipes_never_probe_the_terminal() {
+        let plain = Mode::Plain { warning: None };
+        assert_eq!(choose_mode(true, true, true, never), plain);
+        assert_eq!(choose_mode(false, false, true, never), plain);
+        assert_eq!(choose_mode(false, true, false, never), plain);
+    }
+
+    #[test]
+    fn terminal_with_a_key_reader_gets_the_tui() {
+        assert_eq!(choose_mode(false, true, true, || Ok(())), Mode::Tui);
+    }
+
+    #[test]
+    fn missing_key_reader_falls_back_with_a_warning() {
+        let err = || Err(std::io::Error::other("Failed to initialize input reader"));
+        let Mode::Plain { warning: Some(w) } = choose_mode(false, true, true, err) else {
+            panic!("expected plain mode with a warning");
+        };
+        assert!(w.contains("Failed to initialize input reader"), "{w}");
+        assert!(w.contains("plain stream"), "{w}");
+    }
+
+    #[test]
+    fn probing_the_key_reader_does_not_panic() {
+        // Regression (plan 0022): without a usable input source, `EventStream::new()` panicked
+        // with "reader source not set". The probe must report it as an error instead.
+        let _ = tui::input_available();
+    }
 }
