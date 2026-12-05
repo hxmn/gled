@@ -143,7 +143,7 @@ pub struct Engine {
     pipelines_after: HashMap<u64, String>,
     rr: usize,
     tick: u64,
-    dbs: HashMap<u64, Db>,
+    dbs: Dbs,
     dirty: BTreeSet<u64>,
     last_materialize: Option<Instant>,
     mine: HashSet<(u64, Kind, i64)>,
@@ -197,21 +197,25 @@ impl Engine {
                     .unwrap_or(jiff::SignedDuration::from_hours(1)),
             )
             .unwrap_or_else(|_| jiff::Timestamp::now());
-        let mut dbs = HashMap::new();
+        let dbs = Dbs::new(
+            targets
+                .iter()
+                .filter_map(|t| Some((t.id, t.root.clone()?)))
+                .collect(),
+        );
         let mut mine = HashSet::new();
-        for t in &targets {
-            let Some(root) = &t.root else { continue };
-            let Ok(store) = crate::store::Store::open(&root.join(".gled/gled.db")) else {
-                continue;
-            };
-            if let Some(me) = &cfg.me {
+        if let Some(me) = &cfg.me {
+            // One store at a time: a group or instance root may hold hundreds of projects.
+            for (pid, root) in &dbs.roots {
+                let Ok(store) = crate::store::Store::open(&Dbs::path(root)) else {
+                    continue;
+                };
                 mine.extend(
                     mine_index(&store, me)
                         .into_iter()
-                        .map(|(k, iid)| (t.id, k, iid)),
+                        .map(|(k, iid)| (*pid, k, iid)),
                 );
             }
-            dbs.insert(t.id, Db::new(store));
         }
         Self {
             client,
@@ -594,7 +598,7 @@ impl Engine {
                 self.active.remove(&id);
             }
             if self.cfg.write
-                && let Some(db) = self.dbs.get(&pid).cloned()
+                && let Some(db) = self.dbs.get(pid).await
             {
                 let (pipeline, jobs) = (pipeline.clone(), jobs.clone());
                 let res = db
@@ -648,7 +652,7 @@ impl Engine {
 
     /// Refresh an MR/issue (and its discussions) into its workspace DB.
     async fn refresh_item(&mut self, pid: u64, kind: Kind, iid: i64) {
-        let Some(db) = self.dbs.get(&pid).cloned() else {
+        let Some(db) = self.dbs.get(pid).await else {
             return;
         };
         let dk = match kind {
@@ -683,7 +687,7 @@ impl Engine {
         }
         for pid in std::mem::take(&mut self.dirty) {
             let (Some(db), Some(root)) = (
-                self.dbs.get(&pid).cloned(),
+                self.dbs.get(pid).await,
                 self.target(pid).and_then(|t| t.root.clone()),
             ) else {
                 continue;
@@ -761,7 +765,7 @@ impl Engine {
             Ok(_) => (true, format!("done: {desc}")),
             Err(e) => (false, format!("{desc} failed: {e}")),
         };
-        if let Some(db) = self.dbs.get(&pid).cloned() {
+        if let Some(db) = self.dbs.get(pid).await {
             let (entity, method, res) = (
                 desc.clone(),
                 request.method.to_string(),
@@ -795,6 +799,53 @@ impl Engine {
             _ => {}
         }
         (ok, message)
+    }
+}
+
+/// Workspace DBs kept open at once. Each holds 3 file descriptors (database, WAL, shared
+/// memory), and macOS allows 256 per process by default (plan 0024).
+const MAX_OPEN_DBS: usize = 16;
+
+/// The watched projects' workspace DBs, opened on demand; the least recently used one is closed
+/// when more than [`MAX_OPEN_DBS`] would be open.
+struct Dbs {
+    roots: HashMap<u64, PathBuf>,
+    /// Least recently used first.
+    open: std::collections::VecDeque<(u64, Db)>,
+}
+
+impl Dbs {
+    fn new(roots: HashMap<u64, PathBuf>) -> Self {
+        Self {
+            roots,
+            open: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn path(root: &std::path::Path) -> PathBuf {
+        root.join(".gled/gled.db")
+    }
+
+    /// The DB of project `pid`, if it has a workspace that opens.
+    async fn get(&mut self, pid: u64) -> Option<Db> {
+        if let Some(i) = self.open.iter().position(|(p, _)| *p == pid) {
+            let e = self.open.remove(i)?;
+            let db = e.1.clone();
+            self.open.push_back(e);
+            return Some(db);
+        }
+        let path = Self::path(self.roots.get(&pid)?);
+        let store = tokio::task::spawn_blocking(move || crate::store::Store::open(&path))
+            .await
+            .ok()?
+            .ok()?;
+        if self.open.len() >= MAX_OPEN_DBS {
+            // Tasks still using it keep their clone; the file closes when they finish.
+            self.open.pop_front();
+        }
+        let db = Db::new(store);
+        self.open.push_back((pid, db.clone()));
+        Some(db)
     }
 }
 
@@ -1024,6 +1075,46 @@ mod tests {
             .expect("the watcher sends before it ends");
         h.abort();
         m
+    }
+
+    #[tokio::test]
+    async fn workspace_dbs_open_on_demand_and_stay_bounded() {
+        // Regression (plan 0024): one DB per project stayed open, 3 descriptors each, and a group
+        // with ~80 initialized projects ran out of macOS's 256 file descriptors.
+        let dir = tempfile::tempdir().unwrap();
+        let targets: Vec<Target> = (1..=40)
+            .map(|id| {
+                let root = dir.path().join(format!("p{id}"));
+                std::fs::create_dir_all(root.join(".gled")).unwrap();
+                drop(crate::store::Store::open(&Dbs::path(&root)).unwrap());
+                Target {
+                    id,
+                    path: format!("acme/p{id}"),
+                    root: Some(root),
+                }
+            })
+            .collect();
+        let server = MockServer::start().await;
+        let cfg = Config {
+            interval: Duration::from_secs(60),
+            since: Duration::from_secs(3600),
+            write: true,
+            me: Some("alice".into()),
+            web: server.uri(),
+            feed_all: true,
+            build: BuildOptions::default(),
+        };
+        let mut engine = Engine::new(client(&server), cfg, targets);
+        assert!(engine.dbs.open.is_empty(), "nothing stays open after start");
+        for pid in 1..=40 {
+            assert!(engine.dbs.get(pid).await.is_some(), "project {pid}");
+            assert!(engine.dbs.open.len() <= MAX_OPEN_DBS);
+        }
+        // The most recently used stay open and are reused.
+        assert_eq!(engine.dbs.open.back().map(|(p, _)| *p), Some(40));
+        assert!(engine.dbs.get(40).await.is_some());
+        assert_eq!(engine.dbs.open.len(), MAX_OPEN_DBS);
+        assert!(engine.dbs.get(999).await.is_none(), "no workspace, no DB");
     }
 
     #[tokio::test]

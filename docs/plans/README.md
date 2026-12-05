@@ -28,6 +28,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [0021](0021-remove-pending-and-missing.md) | `remove packages --all` survives packages GitLab is purging | Done |
 | [0022](0022-follow-macos-dev-tty.md) | `gled follow` panics on macOS with "reader source not set" | Done |
 | [0023](0023-follow-debug-and-log-timeouts.md) | `gled follow` debug pane and stricter job-log timeouts | Done |
+| [0024](0024-follow-bounded-dbs.md) | `gled follow` runs out of file descriptors in large workspaces | Done |
 
 ## Template
 
