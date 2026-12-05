@@ -387,7 +387,7 @@ impl App {
         self.now.unwrap_or_else(jiff::Timestamp::now)
     }
 
-    /// `14:02:29`, or `3m` ago with relative times.
+    /// `14:02:29` (today), `Dec 04 18:42` (another day), or `3m` ago with relative times.
     pub fn time(&self, at: &str) -> String {
         let Ok(t) = at.parse::<jiff::Timestamp>() else {
             return String::new();
@@ -401,7 +401,12 @@ impl App {
                 _ => format!("{}d", secs / 86400),
             };
         }
-        t.to_zoned(self.tz.clone()).strftime("%H:%M:%S").to_string()
+        let z = t.to_zoned(self.tz.clone());
+        if z.date() == self.now().to_zoned(self.tz.clone()).date() {
+            z.strftime("%H:%M:%S").to_string()
+        } else {
+            z.strftime("%b %d %H:%M").to_string()
+        }
     }
 
     /// The filtered stream, newest first.
@@ -509,7 +514,15 @@ impl App {
             if visible && !self.live {
                 self.unseen += 1;
             }
-            self.rows.push_back(e);
+            // Rows stay in time order: an event that arrives late goes to its place.
+            let at = e.at.parse::<jiff::Timestamp>().ok();
+            let pos = match at {
+                Some(at) => self.rows.partition_point(|r| {
+                    r.at.parse::<jiff::Timestamp>().ok().is_none_or(|t| t <= at)
+                }),
+                None => self.rows.len(),
+            };
+            self.rows.insert(pos, e);
         }
         while self.rows.len() > MAX_ROWS {
             if let Some(old) = self.rows.pop_front() {

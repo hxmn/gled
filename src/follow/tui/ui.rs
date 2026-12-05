@@ -259,21 +259,31 @@ fn stream(f: &mut Frame, area: Rect, app: &mut App) {
             .unwrap_or(0)
             .min(18)
     };
-    let lines: Vec<Line> = view
-        .iter()
-        .enumerate()
-        .skip(off)
-        .take(h)
-        .map(|(i, e)| row(app, e, w, pw, i == app.sel && focused))
+    let shown = || view.iter().enumerate().skip(off).take(h);
+    // Wider only when a row from another day is on screen.
+    let tw = shown()
+        .map(|(_, e)| app.time(&e.at).width())
+        .max()
+        .unwrap_or(0)
+        .max(8);
+    let lines: Vec<Line> = shown()
+        .map(|(i, e)| row(app, e, w, pw, tw, i == app.sel && focused))
         .collect();
     f.render_widget(Paragraph::new(lines).block(b), area);
 }
 
-fn row(app: &App, e: &FollowEvent, width: usize, pw: usize, selected: bool) -> Line<'static> {
+fn row(
+    app: &App,
+    e: &FollowEvent,
+    width: usize,
+    pw: usize,
+    tw: usize,
+    selected: bool,
+) -> Line<'static> {
     let t = app.theme();
     let style = t.row(e);
     let mut left = vec![
-        Span::styled(format!(" {:>8} ", app.time(&e.at)), t.dim()),
+        Span::styled(format!(" {:>tw$} ", app.time(&e.at)), t.dim()),
         Span::styled(format!("{} ", t.glyph(e)), style),
         Span::styled(format!("{:<9}", e.kind.name()), t.kind(e.kind)),
     ];

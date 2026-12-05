@@ -496,3 +496,38 @@ fn retrying_log_error_does_not_rewatch_and_clears_on_success() {
     }));
     assert!(a.tabs[0].error.is_none());
 }
+
+#[test]
+fn late_events_take_their_place_in_time() {
+    let mut a = app(false);
+    // An older event arriving after newer ones goes below them, not on top.
+    a.on_msg(Msg::Events(vec![ev(
+        "ev:9",
+        Kind::Push,
+        State::Info,
+        "late push",
+        "13:59:00",
+    )]));
+    let at: Vec<&str> = a.view().iter().map(|e| e.at.as_str()).collect();
+    let mut sorted = at.clone();
+    sorted.sort_by(|x, y| y.cmp(x));
+    assert_eq!(at, sorted, "newest first by time");
+    assert_eq!(a.view().last().unwrap().key, "ev:9");
+}
+
+#[test]
+fn rows_from_another_day_show_the_date() {
+    let mut a = app(false);
+    let mut old = ev(
+        "ev:8",
+        Kind::Push,
+        State::Info,
+        "yesterday's push",
+        "18:42:55",
+    );
+    old.at = "2026-10-21T18:42:55Z".into();
+    a.on_msg(Msg::Events(vec![old]));
+    assert_eq!(a.time("2026-10-21T18:42:55Z"), "Oct 21 18:42");
+    assert_eq!(a.time("2026-10-22T14:01:02Z"), "14:01:02");
+    insta::assert_snapshot!(render(&mut a, 100, 16));
+}
