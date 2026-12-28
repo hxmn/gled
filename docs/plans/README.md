@@ -30,6 +30,7 @@ Every task gets a plan before any code is written (see `AGENTS.md` → Workflow)
 | [PLAN-0023](PLAN-0023-follow-debug-and-log-timeouts.md) | `gled follow` debug pane and stricter job-log timeouts | Done |
 | [PLAN-0024](PLAN-0024-follow-bounded-dbs.md) | `gled follow` runs out of file descriptors in large workspaces | Done |
 | [PLAN-0025](PLAN-0025-follow-time-order.md) | `gled follow` shows old events above new ones | Done |
+| [PLAN-0026](PLAN-0026-engineering-conventions.md) | Adopt the engineering conventions | In progress |
 
 ## Template
 

@@ -25,6 +25,8 @@ ADR that supersedes the old one and set the old one's status to `Superseded by A
 | [ADR-0017](ADR-0017-unified-list-command.md) | A unified `gled list` command | Accepted |
 | [ADR-0018](ADR-0018-remove-packages-scope-and-ref.md) | `gled remove packages --all` and `--ref` | Accepted (amended by 0019) |
 | [ADR-0019](ADR-0019-remove-pending-and-missing-packages.md) | Packages that are already being deleted or gone (amends 0018) | Accepted |
+| [ADR-0020](ADR-0020-engineering-conventions.md) | Adopt the engineering conventions (amends 0001 and 0011) | Accepted |
+| [ADR-0021](ADR-0021-small-decisions.md) | Small implementation decisions (grows over time) | Accepted |
 
 ## Template
 
