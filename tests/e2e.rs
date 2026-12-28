@@ -1,7 +1,7 @@
 //! End-to-end tests against the throwaway GitLab container (ADR-0011).
 //!
 //! ```sh
-//! scripts/e2e-gitlab.sh up && scripts/e2e-gitlab.sh token
+//! scripts/e2e-gitlab.py up && scripts/e2e-gitlab.py token
 //! GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
 //! ```
 
@@ -34,19 +34,19 @@ fn e2e_env() -> Option<(String, String)> {
     }
     static SEED: std::sync::Once = std::sync::Once::new();
     SEED.call_once(|| {
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.sh");
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.py");
         for step in ["seed", "runner"] {
             let st = std::process::Command::new(&script)
                 .arg(step)
                 .status()
                 .unwrap();
-            assert!(st.success(), "e2e-gitlab.sh {step} failed");
+            assert!(st.success(), "e2e-gitlab.py {step} failed");
         }
     });
     match (url, token) {
         (Some(u), Some(t)) => Some((u, t)),
         _ => panic!(
-            "GLED_E2E=1 but no URL/token; run scripts/e2e-gitlab.sh up && scripts/e2e-gitlab.sh token"
+            "GLED_E2E=1 but no URL/token; run scripts/e2e-gitlab.py up && scripts/e2e-gitlab.py token"
         ),
     }
 }
@@ -495,7 +495,7 @@ fn old_artifacts_and_packages_are_removed() {
         None,
     );
     let pipeline = p["id"].as_i64().expect("pipeline created");
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.sh");
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e-gitlab.py");
     assert!(
         std::process::Command::new(&script)
             .arg("wait-pipelines")

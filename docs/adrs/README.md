@@ -6,7 +6,7 @@ ADR that supersedes the old one and set the old one's status to `Superseded by A
 
 | ADR | Title | Status |
 |-----|-------|--------|
-| [ADR-0001](ADR-0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [ADR-0001](ADR-0001-record-architecture-decisions.md) | Record architecture decisions | Accepted (amended by 0020) |
 | [ADR-0002](ADR-0002-workspace-layout.md) | Workspace layout, discovery and nesting | Accepted |
 | [ADR-0003](ADR-0003-credential-storage.md) | Credential storage | Accepted |
 | [ADR-0004](ADR-0004-supported-gitlab-versions.md) | Supported GitLab versions and editions | Accepted |
@@ -16,7 +16,7 @@ ADR that supersedes the old one and set the old one's status to `Superseded by A
 | [ADR-0008](ADR-0008-sync-merge-conflicts.md) | Sync, three-way merge and conflicts | Accepted |
 | [ADR-0009](ADR-0009-remote-mutation-safety.md) | Safety of commands that change the server | Accepted |
 | [ADR-0010](ADR-0010-versioning-and-changelog.md) | Versioning and changelog | Accepted |
-| [ADR-0011](ADR-0011-testing-strategy.md) | Testing strategy | Accepted |
+| [ADR-0011](ADR-0011-testing-strategy.md) | Testing strategy | Accepted (amended by 0020) |
 | [ADR-0012](ADR-0012-platforms-distribution-license.md) | Platforms, distribution and license | Accepted |
 | [ADR-0013](ADR-0013-dependency-policy.md) | Dependency selection and policy | Accepted |
 | [ADR-0014](ADR-0014-bearer-token-header.md) | Send the token as `Authorization: Bearer` (amends 0005) | Accepted |

@@ -18,14 +18,18 @@ gled (GitLab EDitor) is a Rust CLI:
 | Path | What |
 |------|------|
 | `docs/plans/PLAN-0001-gled-v1-roadmap.md` | **The roadmap and current task list.** Milestones M0–M11, with a progress tracker in §6 |
+| `docs/CONVENTIONS.md` | **Binding rules** for names, comments, commits, the Makefile and where files go. Read them first |
+| `docs/TERMS.md` | The words used in the code and docs. Add a term before using it |
 | `docs/plans/` | One plan per task (`PLAN-NNNN-<slug>.md`, template in `docs/plans/README.md`) |
 | `docs/adrs/` | Binding architecture decisions (index and template in `docs/adrs/README.md`) |
+| `docs/scenarios/` | What each e2e test covers |
+| `docs/backlog/` | Tasks found along the way and not done yet |
 | `docs/specs/SPEC-0001-gitlab-api.md` | A map of the GitLab REST endpoints gled uses. The official docs win |
 | `docs/format.md`, `docs/config.md`, `docs/schema.md` | User-facing specs: file format, config keys, SQL views (written in M5, M1 and M9) |
 | `src/` | Code (module layout in PLAN-0001 §3.1) |
 | `templates/AGENTS.md.tmpl` | Content written by `gled --agents` |
 | `tests/`, `tests/fixtures/gitlab/` | Integration tests and captured API fixtures |
-| `scripts/e2e-gitlab.sh` | Throwaway GitLab CE 18.x container for e2e tests |
+| `scripts/e2e-gitlab.py` | Throwaway GitLab CE 18.x container for e2e tests |
 
 ## Current task
 
@@ -34,7 +38,7 @@ box in §6 of `docs/plans/PLAN-0001-gled-v1-roadmap.md`. Read every ADR before s
 
 ## Workflow (mandatory for every task)
 
-1. **Orient.** Read `docs/adrs/README.md`, the relevant ADRs, and the roadmap section for the task.
+1. **Orient.** Read `docs/CONVENTIONS.md`, `docs/adrs/README.md`, the relevant ADRs, and the roadmap section for the task.
 2. **Plan first.** Before writing any code, write `docs/plans/PLAN-NNNN-<slug>.md` from the template:
    the next free number, status `In progress`, and the modules, types, endpoints (with doc links),
    steps, tests and acceptance criteria. Add it to the `docs/plans/README.md` index.
@@ -48,18 +52,18 @@ box in §6 of `docs/plans/PLAN-0001-gled-v1-roadmap.md`. Read every ADR before s
    from `docs/specs/SPEC-0001-gitlab-api.md`, fix that file.
 5. **Implement with tests** (ADR-0011): unit, property, snapshot and wiremock integration tests as
    appropriate. Bugs get a regression test first.
-6. **Verify.** `scripts/check.sh` must pass. It runs these, stopping at the first failure:
+6. **Verify.** `make check` must pass. It runs these at the same time and reports every failure:
    ```sh
    cargo fmt --all --check
    cargo clippy --all-targets --all-features -- -D warnings
    cargo test --all-features
-   cargo deny check && scripts/crate-age.sh --lock
+   cargo deny check
+   scripts/crate-age.py --lock
    ```
    Run the e2e suite as well when the change touches the API, sync or push and Docker is available:
    ```sh
-   scripts/e2e-gitlab.sh up && scripts/e2e-gitlab.sh token   # first time: token (seed + runner run automatically)
-   GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
-   scripts/e2e-gitlab.sh stop   # the container uses ~3 GB RAM; stop it when done
+   make e2e-all    # starts the container when needed; seeding and the runner are automatic
+   make e2e-stop   # the container uses ~3 GB RAM; stop it when done
    ```
 7. **Bump the version and changelog** (ADR-0010).
    - Every change that users can see bumps `version` in `Cargo.toml` and adds a
@@ -71,27 +75,28 @@ box in §6 of `docs/plans/PLAN-0001-gled-v1-roadmap.md`. Read every ADR before s
 8. **Update the user-facing docs** in the same change: `templates/AGENTS.md.tmpl` (whenever
    commands or flags change), `README.md`, and `docs/format.md`, `docs/config.md` and
    `docs/schema.md` when relevant.
-9. **Commit and push.** Make one commit on `main` per milestone, or per ad-hoc task, after
-   verification passes, gated as `scripts/check.sh && git commit …`. Then **push to `origin main`** right away: the owner wants every commit pushed. Each push runs
-   CI, and a version bump also triggers a release. Messages follow
+9. **Commit and push.** Commit on `main`, one logical change per commit, gated as
+   `make check && git commit …`. **Push to `origin main`** after each milestone and when the work is
+   done. Each push runs CI, and a version bump also triggers a release. Messages follow
    [Conventional Commits](https://www.conventionalcommits.org/). The type and scope describe the
    actual change, not the plan or milestone that produced it: never `feat(m3): …`. Use a scope
    such as `cli`, `config`, `auth`, `api`, `init`, `pull`, `files`, `merge`, `push`, `remove`,
    `report` or `mr`, and append the new version when it was bumped. For example:
    `feat(init): gled init for groups and instances (v0.4.0)`, `fix(pull): keep watermark on
    partial failure (v0.5.1)`, `docs: …`, `chore: …`.
-10. **Close out.** Set the plan's status to `Done`, tick the milestone in the roadmap tracker, and
+10. **Close out.** Put tasks you found but did not do in `docs/backlog/`. Set the plan's status to `Done`, tick the milestone in the roadmap tracker, and
     write a short summary for the owner: what changed, how it was verified, and anything skipped
     or worth following up.
 
 ## Code conventions
 
+- **Names and comments** follow `docs/CONVENTIONS.md`. A comment needs an ADR: add an entry to ADR-0021 for a small decision.
 - **Language and layout.** Rust stable, edition 2024. One package (`gled`) with a library and a
   binary. Modules as in PLAN-0001 §3.1.
 - **Errors.**
   - `thiserror` enums in library modules, `anyhow` only in `main.rs` and `cli/`.
   - No `unwrap()` or `expect()` outside tests, except for invariants that are provably impossible
-    to violate, with a comment saying why.
+    to violate. The `expect` message says why.
   - User-facing errors say what happened and what to do next.
 - **Output.**
   - Library code never prints. All output goes through `output/`, which handles human output vs
@@ -122,31 +127,30 @@ box in §6 of `docs/plans/PLAN-0001-gled-v1-roadmap.md`. Read every ADR before s
 - When you change files with scripts (sed, Python), verify that every replacement matched, for
   example by asserting the old text is present. rustfmt reflows long lines, so a pattern copied
   from an earlier version of a file can silently miss.
-- Never pipe `scripts/check.sh` into another command before `&&`: the pipe hides its exit status.
+- Never pipe `make check` into another command before `&&`: the pipe hides its exit status.
 
 ## Safety rules for agents
 
 - Never run `gled push`, `gled remove`, MR or CI actions, or any other server-changing call against
   a real GitLab instance. Only the local e2e container is allowed, unless the owner asks
   explicitly in that session.
-- Never print, log, commit or paste tokens. Scrub fixtures captured by `scripts/e2e-gitlab.sh
+- Never print, log, commit or paste tokens. Scrub fixtures captured by `scripts/e2e-gitlab.py
   capture` (tokens, emails, avatar URLs) before committing them.
 - Don't commit anything under `.gled/`, and don't commit test workspaces.
-- Push only to `origin main`, and only after `scripts/check.sh` passes. Never force-push or rewrite
+- Push only to `origin main`, and only after `make check` passes. Never force-push or rewrite
   pushed history (no amending pushed commits) unless the owner explicitly asks for it. Don't open
   PRs unless the owner asks.
 
 ## Useful commands
 
-`make help` lists shortcuts for the commands below: `build`, `install` (also installs shell
-completions for `$SHELL`), `completions`, `run ARGS=…`, `test`, `lint`, `fmt`, `check`, `e2e`,
-`e2e-stop` and `clean`.
+`make help` lists the targets. The most used are `setup`, `build`, `format`, `lint`, `test`,
+`check`, `e2e`, `run ARGS=…`, `install` (also installs shell completions for `$SHELL`) and `docs`.
 
 ```sh
 cargo run -- --help                    # CLI help
 cargo run -- --changelog               # changelog for the current version
 cargo test changelog                   # changelog guard
 cargo insta review                     # review snapshot changes (cargo-insta)
-scripts/e2e-gitlab.sh up|token|seed|capture|runner|wait-pipelines|status|stop|down
-scripts/crate-age.sh <crate>...        # newest releases + the pick that satisfies the 14-day rule
+scripts/e2e-gitlab.py up|token|seed|capture|runner|wait-pipelines|status|stop|down
+scripts/crate-age.py <crate>...        # newest releases + the pick that satisfies the 14-day rule
 ```

@@ -74,7 +74,7 @@ pub async fn mock_gitlab_with(extra: MountFn) -> wiremock::MockServer {
     server
 }
 
-/// Path of the captured fixtures of gled-e2e/web (`scripts/e2e-gitlab.sh capture`).
+/// Path of the captured fixtures of gled-e2e/web (`scripts/e2e-gitlab.py capture`).
 pub fn fixtures_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gitlab/web")
 }

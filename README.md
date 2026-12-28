@@ -314,16 +314,21 @@ MR and issue files and their discussions, how to query the data, and how to test
 
 ```sh
 make help      # list targets
+make setup     # install the development tools (needs rustup and uv)
 make build     # release binary in target/release/gled
 make install   # install into ~/.cargo/bin (PREFIX=/usr/local for /usr/local/bin)
 make run ARGS="status --offline"
 make test      # offline test suite
 make lint      # rustfmt check + clippy -D warnings
-make check     # the full pre-commit gate (scripts/check.sh)
+make check     # the full pre-commit gate (scripts/check.py)
 make e2e       # end-to-end tests against a throwaway GitLab in Docker
 ```
 
-Conventions are in [AGENTS.md](AGENTS.md), plans in [docs/plans](docs/plans/README.md), the GitLab
+The scripts need [uv](https://docs.astral.sh/uv/). Without it, `make install NO_COMPLETIONS=1`
+still works.
+
+The workflow is in [AGENTS.md](AGENTS.md), conventions in
+[docs/CONVENTIONS.md](docs/CONVENTIONS.md), plans in [docs/plans](docs/plans/README.md), the GitLab
 API notes in [docs/specs](docs/specs/), and the performance baseline in
 [docs/performance.md](docs/performance.md).
 
