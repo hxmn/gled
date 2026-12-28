@@ -9,11 +9,12 @@ const KEYWORDS: &[&str] = &[
 ];
 
 fn looks_numeric(text: &str) -> bool {
-    let t = text.trim_start_matches(['+', '-']);
+    let t = text.trim_start_matches(['+', '-']).to_lowercase();
     !t.is_empty()
         && (t.parse::<f64>().is_ok()
-            || t.starts_with("0x")
-            || t.starts_with("0o")
+            || ["0x", "0o", "0b"]
+                .iter()
+                .any(|prefix| t.starts_with(prefix))
             || t.chars()
                 .all(|c| c.is_ascii_digit() || c == '_' || c == '.' || c == ':'))
 }
@@ -125,6 +126,11 @@ mod tests {
         assert_eq!(scalar("a, b", false), "a, b");
         assert_eq!(scalar("priority::high", true), "priority::high");
         assert_eq!(scalar("", false), "\"\"");
+        for number in [
+            "0x1f", "0Xa", "0o17", "0O17", "0b11", "0B11", "1_000", "1e5",
+        ] {
+            assert_eq!(scalar(number, true), format!("\"{number}\""));
+        }
         assert_eq!(scalar(" padded", false), "\" padded\"");
         assert_eq!(
             flow_list(&["frontend", "priority::high", "a b"]),

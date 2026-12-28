@@ -8,6 +8,12 @@ All notable changes to gled are documented here. The format follows
 
 ## [0.20.3] - 2026-12-28
 
+### Fixed
+
+- Labels and other text that look like a number with an uppercase or binary prefix (`0Xa`, `0b11`)
+  are now quoted in files. Before, they were read back as numbers, so `gled push` would have
+  changed the label `0Xa` to `10`.
+
 ### Security
 
 - serde_json 1.0.157 fixes a stack overflow on crafted JSON and two other flaws
