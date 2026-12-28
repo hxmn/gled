@@ -21,7 +21,6 @@ impl T {
     async fn new() -> Self {
         let server = MockServer::start().await;
         common::mount_fixtures(&server).await;
-        // Single-item reads (freshness checks and refreshes) from the list fixtures.
         for (list, kind) in [
             ("merge_requests.json", "merge_requests"),
             ("issues.json", "issues"),
@@ -35,7 +34,6 @@ impl T {
                     .await;
             }
         }
-        // Write endpoints succeed by default.
         Mock::given(method("PUT"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 1})))
             .with_priority(9)
@@ -136,12 +134,10 @@ async fn pushes_exact_requests_in_order() {
         "<!-- gled:new -->\nA new comment.",
     );
 
-    // Without --yes and without a TTY: refused, nothing written.
     let (code, plan) = t.push(&[]);
     assert_eq!(code, Some(3));
     assert_eq!(plan[0]["plan"][0]["path"], MR1);
     assert!(t.writes().await.is_empty());
-    // Dry run: plan only.
     let (code, _) = t.push(&["--dry-run"]);
     assert_eq!(code, Some(0));
     assert!(t.writes().await.is_empty());
@@ -178,8 +174,6 @@ async fn pushes_exact_requests_in_order() {
     assert_eq!(body(&w[3])["body"], "A new comment.");
     assert!(w[4].url.query().unwrap().contains("resolved=true"));
 
-    // The file was rebuilt from the server (the mock did not apply the edits), so nothing is
-    // left to push and a second push does not duplicate the comment.
     let (code, report) = t.push(&["--yes"]);
     assert_eq!(code, Some(0), "{report:#}");
     assert_eq!(t.writes().await.len(), 5);
@@ -282,7 +276,6 @@ async fn partial_failure_keeps_only_what_failed() {
         !text.contains("A reply."),
         "the posted reply is not kept for re-push"
     );
-    // Re-run: only the comment is sent again.
     let (code, _) = t.push(&["--yes"]);
     assert_eq!(code, Some(0));
     let posts: Vec<String> = t

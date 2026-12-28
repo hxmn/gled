@@ -97,7 +97,6 @@ fn agents_creates_then_is_idempotent_and_preserves_user_text() {
         .stdout(predicate::str::starts_with("Already up to date"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
 
-    // User text around a stale managed section survives an update.
     let custom = "# My project\n\nNotes.\n\n<!-- gled:agents:start -->\nold\n<!-- gled:agents:end -->\n\nFooter\n";
     std::fs::write(&path, custom).unwrap();
     gled()

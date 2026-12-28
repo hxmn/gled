@@ -65,7 +65,6 @@ pub async fn mock_gitlab_with(extra: MountFn) -> wiremock::MockServer {
         .mount(&server)
         .await;
     extra(&server).await;
-    // Anything else (wrong token) is unauthorized.
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(401).set_body_json(json!({"message": "401 Unauthorized"})),
@@ -91,7 +90,6 @@ pub async fn mount_fixtures(server: &wiremock::MockServer) {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, ResponseTemplate};
     let manifest = std::fs::read_to_string(fixtures_dir().join("manifest.tsv")).unwrap();
-    // The default pipeline listing excludes child pipelines; the fixture project has none.
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/pipelines"))
         .and(query_param("source", "parent_pipeline"))
@@ -99,7 +97,6 @@ pub async fn mount_fixtures(server: &wiremock::MockServer) {
         .with_priority(1)
         .mount(server)
         .await;
-    // `pull` asks for comment events only; `follow` reads the whole feed.
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/events"))
         .and(query_param("action", "commented"))

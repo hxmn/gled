@@ -9,7 +9,6 @@ async fn setup() -> (tempfile::TempDir, MockServer) {
     let server = MockServer::start().await;
     common::mount_fixtures(&server).await;
     let tmp = tempfile::tempdir().unwrap();
-    // A group root with the fixture project as its only child.
     let root =
         gled::workspace::create(&tmp.path().join("g"), gled::workspace::Kind::Group).unwrap();
     gled::session::Target::from_url(&server.uri())
@@ -69,13 +68,11 @@ async fn sql_formats_readonly_and_schema() {
     assert_eq!(v.as_array().unwrap().len(), 4);
     assert_eq!(v[3]["state"], "merged");
 
-    // Read-only.
     gled(&tmp, "g/web")
         .args(["sql", "DELETE FROM merge_requests"])
         .assert()
         .code(1)
         .stderr(predicates::str::contains("readonly"));
-    // stdin
     gled(&tmp, "g/web")
         .args(["sql", "-"])
         .write_stdin("SELECT count(*) AS n FROM v_issues")
@@ -89,7 +86,6 @@ async fn sql_formats_readonly_and_schema() {
         .stdout(predicates::str::contains("v_mr_flow"))
         .stdout(predicates::str::contains("hours_to_first_review"));
 
-    // From the group root: aggregated with a project column.
     let out = gled(&tmp, "g")
         .args([
             "--json",
@@ -137,7 +133,6 @@ async fn reports_run_on_real_data() {
         .stdout(predicates::str::contains(
             "# jobs\njob,runs,failed,failure_rate",
         ));
-    // Root aggregation.
     let out = gled(&tmp, "g")
         .args(["--json", "report", "storage"])
         .output()

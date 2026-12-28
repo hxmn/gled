@@ -175,7 +175,6 @@ pub async fn execute(ctx: &ApplyCtx<'_>, plans: &[FilePlan]) -> PushReport {
     report
 }
 
-/// Refetch an MR/issue into the DB and rebuild its document.
 async fn refresh_item(ctx: &ApplyCtx<'_>, kind: doc::Kind, iid: i64) -> Result<Document, String> {
     crate::actions::refresh_item(ctx.client, ctx.store, ctx.pid(), kind, iid).await?;
     let d = match kind {
@@ -186,7 +185,6 @@ async fn refresh_item(ctx: &ApplyCtx<'_>, kind: doc::Kind, iid: i64) -> Result<D
         .ok_or_else(|| "item vanished after the push".to_string())
 }
 
-/// What did not go through, to put back into the rewritten file.
 #[derive(Default)]
 struct Failed {
     fields: bool,
@@ -248,8 +246,6 @@ fn put_back(fresh: &mut Document, local: &Document, f: &Failed) {
     }
 }
 
-/// Write the rebuilt document; the index base becomes the fresh remote state and the hash the
-/// pure remote render (so leftovers stay "local changes").
 fn write_doc(
     ctx: &ApplyCtx<'_>,
     kind: doc::Kind,
@@ -307,7 +303,6 @@ async fn apply_doc(
     let pid = ctx.pid();
     let entity = format!("{}{iid}", if kind == doc::Kind::Mr { "!" } else { "#" });
 
-    // Freshness (ADR-0008, ADR-0015).
     let remote = match ctx.client.send(&w::get_item(pid, wn(kind), iid)).await {
         Ok(r) => r.body,
         Err(e) => return FileResult::failed(&plan.path, format!("cannot read {entity}: {e}")),
@@ -389,7 +384,6 @@ async fn apply_doc(
         }
     }
 
-    // Operations, in plan order.
     let mut res = FileResult::new(&plan.path);
     let mut failed = Failed::default();
     for op in &plan.ops {
@@ -450,7 +444,6 @@ async fn apply_doc(
         }
     }
 
-    // Refresh and rewrite.
     match refresh_item(ctx, kind, iid).await {
         Ok(fresh) => {
             let mut shown = fresh.clone();
@@ -576,7 +569,6 @@ async fn apply_wiki(
     let Some(op) = plan.ops.first() else {
         return res;
     };
-    // Freshness for updates/deletes.
     if matches!(op, Op::WikiUpdate { .. } | Op::WikiDelete { .. }) {
         match ctx.client.send(&w::wiki_get(pid, slug)).await {
             Ok(r) => {
@@ -636,7 +628,6 @@ async fn apply_wiki(
         let _ = crate::files::remove_file(ctx.root, &ctx.root.join(&plan.path));
         return res.finish();
     }
-    // Refresh the page (create returns it; for updates read it back).
     let page = match op {
         Op::WikiCreate { .. } => body,
         _ => match ctx.client.send(&w::wiki_get(pid, slug)).await {
@@ -718,7 +709,6 @@ async fn apply_list(
             serde_json::to_value(lists::milestone_from_json(v)).unwrap_or_default()
         }
     };
-    // Freshness: touched entries must still match the base.
     let remote = match ctx.client.pager(list_req()).all().await {
         Ok(r) => r,
         Err(e) => return FileResult::failed(&plan.path, format!("cannot read {what}: {e}")),
@@ -771,8 +761,7 @@ async fn apply_list(
             }),
         }
     }
-    // Refresh the list and rewrite the file (only when everything succeeded; otherwise keep the
-    // local file so failed entries are not lost).
+    // The file is rewritten only if every entry succeeded, or failed edits are lost (ADR-0021).
     let all_ok = res.ops.iter().all(|o| o.ok);
     match ctx.client.pager(list_req()).all().await {
         Ok(fresh) => {

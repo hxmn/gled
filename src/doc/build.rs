@@ -41,7 +41,6 @@ pub fn short_time(ts: &str) -> String {
         .unwrap_or_else(|| ts.to_string())
 }
 
-/// Insert `key: value` into `m` unless the value is null/absent.
 fn put(m: &mut Map<String, Value>, key: &str, value: Option<Value>) {
     if let Some(v) = value.filter(|v| !v.is_null()) {
         m.insert(key.to_string(), v);

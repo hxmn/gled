@@ -31,7 +31,6 @@ pub struct Fetched {
     pub truncated: bool,
 }
 
-/// Fetch pages of `req` until `max` objects.
 async fn capped(client: &Client, req: Request, max: usize) -> Result<Fetched, String> {
     let mut pager = client.pager(req);
     let mut items = Vec::new();
@@ -158,7 +157,6 @@ pub async fn fetch_projects(
     Ok(Fetched { items, truncated })
 }
 
-/// Attach `_files` to packages (their size is the sum), as `pull` does.
 async fn package_files(client: &Client, pid: u64, pkgs: &mut [Value]) -> Result<(), String> {
     let mut set = JoinSet::new();
     for (idx, p) in pkgs.iter().enumerate() {

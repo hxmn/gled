@@ -9,14 +9,12 @@ mod common;
 
 use std::path::PathBuf;
 
-/// The e2e tests share one GitLab project and change it (MR 1, pipelines), so they run one at a
-/// time: otherwise freshness checks rightly see each other's changes.
+// The tests change one shared project, so they must not overlap (ADR-0021).
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// URL and token of the e2e instance, or `None` (test skipped) unless GLED_E2E=1.
 fn e2e_env() -> Option<(String, String)> {
     if std::env::var("GLED_E2E").map_or(true, |v| v.is_empty() || v == "0") {
         eprintln!("skipping: set GLED_E2E=1 (see tests/e2e.rs)");
@@ -177,7 +175,6 @@ fn init_group_and_project() {
     );
 }
 
-/// Call the e2e GitLab API directly (seeding/mutations from tests).
 fn api(
     url: &str,
     token: &str,
@@ -247,7 +244,6 @@ fn init_with_pull_and_incremental_comment_detection() {
     assert!(count("SELECT COUNT(*) FROM jobs") >= 2);
     assert_eq!(count("SELECT COUNT(value) FROM ci_variables"), 0);
 
-    // Files were materialized and parse back.
     let web = tmp.path().join("grp/web");
     let mr = std::fs::read_dir(web.join("mrs/active"))
         .unwrap()
@@ -262,7 +258,6 @@ fn init_with_pull_and_incremental_comment_detection() {
     assert!(web.join("wiki/home.md").is_file());
     assert!(web.join("labels.yaml").is_file());
 
-    // Right after a pull: nothing local, and the remote check works against real GitLab.
     let out = common::gled(&cfg)
         .arg("-C")
         .arg(&web)
@@ -278,7 +273,6 @@ fn init_with_pull_and_incremental_comment_detection() {
     let st: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(st[0]["remote"].is_object(), "{st:#}");
 
-    // A comment on the merged MR does not bump its updated_at (ADR-0015) but must still arrive.
     let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
         .as_i64()
         .unwrap();
@@ -383,7 +377,6 @@ fn push_round_trip() {
     let (code, out) = run(&web, &["push", "--yes"]);
     assert_eq!(code, Some(0), "{out}");
 
-    // Verify on the server.
     let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
         .as_i64()
         .unwrap();
@@ -433,12 +426,10 @@ fn push_round_trip() {
     );
     assert_eq!(page["content"], format!("Page {tag}\n"));
 
-    // After the push everything is clean, locally and remotely.
     let (code, out) = run(&web, &["status", "--exit-code"]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("up to date"), "{out}");
 
-    // Clean up through gled too: remove the label, close the issue, delete the page.
     let mut d =
         gled::doc::parse(gled::doc::Kind::Mr, &std::fs::read_to_string(&mr).unwrap()).unwrap();
     d.labels.retain(|l| l != &tag);
@@ -496,7 +487,6 @@ fn remove_artifacts_and_packages() {
     let pid = api(&url, &token, "GET", "projects/gled-e2e%2Fweb", None)["id"]
         .as_i64()
         .unwrap();
-    // A fresh pipeline with artifacts.
     let p = api(
         &url,
         &token,
@@ -532,7 +522,6 @@ fn remove_artifacts_and_packages() {
         "the build job must have artifacts: {build}"
     );
 
-    // Two versions of a uniquely named generic package.
     let name = format!("e2e-pkg-{}", std::process::id());
     for v in ["1.0.0", "2.0.0"] {
         let st = std::process::Command::new("curl")
@@ -589,8 +578,6 @@ fn remove_artifacts_and_packages() {
     let web = tmp.path().join("web");
     let web_s = web.to_str().unwrap();
 
-    // --no-keep-latest-per-ref: the fresh pipeline is the latest, so without it there may be
-    // nothing to delete (and nothing to refuse) when earlier runs already cleaned up.
     let (code, out) = run(&[
         "-C",
         web_s,
@@ -625,8 +612,6 @@ fn remove_artifacts_and_packages() {
         "artifacts must be gone: {after}"
     );
 
-    // ADR-0018: --all lists every status (each status= request must be accepted) and versionless
-    // packages; the newest version stays kept.
     let (code, out) = run(&[
         "-C",
         web_s,
@@ -757,7 +742,6 @@ fn actions_logs_and_git() {
     let (code, out) = run(&["-C", w, "issue", "reopen", "1", "--yes"]);
     assert_eq!(code, Some(0), "{out}");
 
-    // CI: run a pipeline and follow the build job's log to the end.
     let (code, out) = run(&["-C", w, "--json", "ci", "run", "--yes"]);
     assert_eq!(code, Some(0), "{out}");
     let pipeline = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"]
@@ -794,7 +778,6 @@ fn actions_logs_and_git() {
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("Job succeeded"), "{out}");
 
-    // Git: check out MR 1 in a real clone.
     let clone = tmp.path().join("clone");
     let auth_url = url.replacen("http://", &format!("http://oauth2:{token}@"), 1);
     let st = std::process::Command::new("git")
@@ -832,14 +815,12 @@ fn follow_sees_a_pipeline_finish() {
     follow_pipeline(&["--interval", "2s"], 200);
 }
 
-/// With a 60 s interval only WebSocket wake-ups can show the pipeline finishing within 45 s.
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
 fn follow_websocket_wakes_up() {
     follow_pipeline(&["--interval", "60s", "--websocket"], 45);
 }
 
-/// Follow in the background, start a pipeline, and expect its success within `limit` seconds.
 fn follow_pipeline(extra: &[&str], limit: u64) {
     use std::io::BufRead;
     let Some((url, token)) = e2e_env() else {
@@ -879,7 +860,6 @@ fn follow_pipeline(extra: &[&str], limit: u64) {
     assert_eq!(code, Some(0), "{out}");
     let w = tmp.path().join("web");
 
-    // Follow in the background, then start a pipeline.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_gled"));
     for (k, _) in std::env::vars() {
         if k.starts_with("GLED_") || k == "GITLAB_TOKEN" {
@@ -948,7 +928,6 @@ fn follow_pipeline(extra: &[&str], limit: u64) {
     );
 }
 
-/// After a pull, local and `--remote` listings agree (ADR-0017).
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
 fn list_local_matches_remote() {

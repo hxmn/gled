@@ -63,7 +63,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         format!("version {}", crate::meta::VERSION),
     )];
 
-    // Workspace
     let chain = match workspace::discover(&ctx.cwd) {
         Ok(Some(chain)) => {
             checks.push(workspace_check(&chain));
@@ -83,7 +82,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         }
     };
 
-    // Config
     let cfg = match Config::load(chain.as_ref()) {
         Ok(cfg) => {
             if cfg.bool("tls.insecure") {
@@ -106,7 +104,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         }
     };
 
-    // Proxy (informational)
     let proxies: Vec<String> = [
         "HTTPS_PROXY",
         "https_proxy",
@@ -133,7 +130,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         },
     ));
 
-    // Instance
     let target = match &args.url {
         Some(u) => Target::from_url(u).map_err(anyhow::Error::from),
         None => chain
@@ -158,7 +154,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         }
     };
 
-    // Reachability + TLS without credentials: 401 means the API answered.
     let probe = session::client(&cfg, &target, Secret::new("gled-doctor-probe"))
         .map_err(anyhow::Error::from)
         .and_then(|c| {
@@ -185,7 +180,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         }
     }
 
-    // Token
     let cred = match auth::resolve(chain.as_ref(), &target.host, |k| std::env::var(k).ok()) {
         Ok(Some(c)) => {
             checks.push(check("token", Status::Ok, format!("from {}", c.source)));
@@ -267,7 +261,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         }
     }
 
-    // Keyring
     let uses_keyring = chain.as_ref().is_some_and(|c| {
         c.iter().any(|w| {
             w.store()
@@ -327,7 +320,6 @@ fn workspace_check(chain: &Chain) -> Check {
     check("workspace", Status::Ok, detail)
 }
 
-/// `http://user:pass@proxy:3128` -> `http://***@proxy:3128`.
 fn mask_userinfo(v: &str) -> String {
     match (v.find("://"), v.rfind('@')) {
         (Some(s), Some(at)) if at > s => format!("{}***{}", &v[..s + 3], &v[at..]),

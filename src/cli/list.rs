@@ -156,7 +156,6 @@ pub fn run(ctx: &Ctx, args: ListArgs) -> Result<Exit> {
     }
 }
 
-/// The workspaces whose DBs hold `res` (with labels), and whether results get a project column.
 fn sources(ctx: &Ctx, res: Res) -> Result<(Vec<(String, Workspace)>, bool)> {
     if res.per_project() {
         return sql::targets(ctx);
@@ -175,7 +174,6 @@ fn local_table(res: Res, ws: &Workspace) -> Result<Table> {
     Ok(query(&store, "", sql, &[])?)
 }
 
-/// `gled list` alone: every resource with its local row count.
 fn overview(ctx: &Ctx, opts: &ListOpts) -> Result<Exit> {
     if opts.remote {
         return Err(
@@ -252,7 +250,6 @@ pub fn run_resource(ctx: &Ctx, res: Res, opts: ListOpts) -> Result<Exit> {
     Ok(Exit::Ok)
 }
 
-/// MRs whose source branch exists in `repo.path` get `local = yes` (as `mr list` always did).
 fn add_local_column(ws: &Workspace, t: &mut Table) {
     let Ok(Some(chain)) = workspace::discover(&ws.root) else {
         return;

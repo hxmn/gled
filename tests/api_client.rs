@@ -259,7 +259,6 @@ async fn concurrency_is_limited() {
     while let Some(r) = set.join_next().await {
         r.unwrap().unwrap();
     }
-    // 6 requests, 2 at a time, 200 ms each => at least 3 rounds.
     assert!(
         started.elapsed() >= Duration::from_millis(580),
         "{:?}",

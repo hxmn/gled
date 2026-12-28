@@ -13,7 +13,6 @@ async fn login_status_logout_in_workspace() {
     let ws = tmp.path().join("proj");
     workspace::create(&ws, Kind::Project).unwrap();
 
-    // Wrong token is rejected and nothing is stored.
     common::gled(&cfg)
         .arg("-C")
         .arg(&ws)
@@ -32,7 +31,6 @@ async fn login_status_logout_in_workspace() {
         .success()
         .stdout(predicate::str::contains("as root (token stored in db)"));
 
-    // The workspace now knows its instance: no --url needed.
     let out = common::gled(&cfg)
         .arg("-C")
         .arg(&ws)
@@ -66,7 +64,6 @@ async fn login_status_logout_in_workspace() {
         .stdout(predicate::str::contains("Scopes:  api, read_user"))
         .stdout(predicate::str::contains("Access:  read + write"));
 
-    // Env token overrides the stored one.
     common::gled(&cfg)
         .env("GLED_TOKEN", "glpat-bad")
         .arg("-C")

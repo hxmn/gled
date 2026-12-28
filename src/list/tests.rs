@@ -176,7 +176,6 @@ fn named_filters() {
 
 #[test]
 fn inapplicable_flags_are_errors() {
-    // An empty label list is no filter at all.
     assert!(run(Res::Jobs, &mut jobs(), |q| q.filters.labels = vec![]).is_ok());
     let err = run(Res::Jobs, &mut jobs(), |q| {
         q.filters.labels = vec!["x".into()]
@@ -191,7 +190,6 @@ fn inapplicable_flags_are_errors() {
     })
     .unwrap_err();
     assert!(err.contains("--state"), "{err}");
-    // `--state all` is a no-op everywhere.
     assert!(
         run(Res::Jobs, &mut jobs(), |q| q.filters.state =
             Some("all".into()))
@@ -418,7 +416,6 @@ fn every_resource_has_a_name_and_valid_flag_columns() {
             "{r:?}"
         );
         assert!(!r.name().is_empty());
-        // The clap value name and our name agree.
         assert_eq!(r.to_possible_value().unwrap().get_name(), r.name());
     }
 }

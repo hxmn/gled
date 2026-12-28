@@ -432,7 +432,6 @@ pub struct Where {
 
 /// Parse `COLUMN OP VALUE` (operators `= != > >= < <= ~ !~`).
 pub fn parse_where(s: &str) -> Result<Where, String> {
-    // Two-character operators first.
     const OPS: [(&str, Op); 8] = [
         ("!=", Op::Ne),
         (">=", Op::Ge),
@@ -515,7 +514,6 @@ fn is_duration_column(name: &str) -> bool {
     name.ends_with("duration")
 }
 
-/// Parse a time bound: an RFC 3339 time, a date, or a duration ago (`7d`).
 fn parse_time(s: &str) -> Result<jiff::Timestamp, String> {
     if let Some(t) = parse_row_time(s) {
         return Ok(t);
@@ -527,7 +525,6 @@ fn parse_time(s: &str) -> Result<jiff::Timestamp, String> {
         .map_err(|e| e.to_string())
 }
 
-/// A row's time value: RFC 3339 or a plain date (midnight UTC).
 fn parse_row_time(s: &str) -> Option<jiff::Timestamp> {
     if let Ok(t) = s.parse::<jiff::Timestamp>() {
         return Some(t);
@@ -547,11 +544,8 @@ fn glob(pattern: &str) -> Result<GlobMatcher, String> {
         .map_err(|e| format!("bad pattern {pattern:?}: {e}"))
 }
 
-/// A compiled row test.
 enum Test {
-    /// Case-insensitive equality with one of the values (`""` also matches null).
     In(Vec<String>),
-    /// A comma-joined list column contains the value.
     ListHas(String),
     Glob(GlobMatcher, bool),
     Num(Op, f64),
@@ -622,7 +616,6 @@ impl Pred {
     }
 }
 
-/// The flag → column table for "does not apply" errors.
 fn flag_column(spec: &Spec, flag: &str) -> Option<&'static str> {
     match flag {
         "--state" => spec.state,
@@ -652,7 +645,6 @@ fn not_applicable(res: Res, flag: &str) -> String {
     )
 }
 
-/// The `--where` value for a column, typed by the column name and its data.
 fn typed(w: &Where, col: usize, name: &str, rows: &[Vec<Value>]) -> Result<Test, String> {
     if matches!(w.op, Op::Glob | Op::NotGlob) {
         return Ok(Test::Glob(glob(&w.value)?, w.op == Op::NotGlob));
@@ -757,7 +749,6 @@ fn compile(res: Res, table: &Table, f: &Filters) -> Result<Vec<Pred>, String> {
         });
     }
     if let Some(n) = &f.name {
-        // A plain word matches anywhere; a pattern with wildcards matches as a glob.
         let pattern = if n.contains(['*', '?', '[']) {
             n.clone()
         } else {
@@ -802,7 +793,6 @@ fn compile(res: Res, table: &Table, f: &Filters) -> Result<Vec<Pred>, String> {
     Ok(preds)
 }
 
-/// Compare cells: numbers numerically, text case-insensitively; nulls are handled by the caller.
 fn cmp_values(a: &Value, b: &Value) -> Ordering {
     match (
         num(a).filter(|_| !a.is_string()),
@@ -823,7 +813,7 @@ pub fn sort_rows(rows: &mut [Vec<Value>], keys: &[SortKey]) {
         for &(i, desc) in keys {
             let o = match (a[i].is_null(), b[i].is_null()) {
                 (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater, // nulls last either way
+                (true, false) => Ordering::Greater,
                 (false, true) => Ordering::Less,
                 (false, false) => {
                     let o = cmp_values(&a[i], &b[i]);

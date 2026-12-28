@@ -47,7 +47,6 @@ impl T {
     fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.ws().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
     }
-    /// Serve a modified MR list (priority over the fixtures).
     async fn serve_mrs(&self, edit: impl Fn(&mut Vec<Value>)) {
         let mut mrs: Vec<Value> =
             serde_json::from_value(common::fixture("merge_requests.json")).unwrap();
@@ -125,7 +124,6 @@ async fn pull_writes_the_tree_and_files_parse_back() {
     insta::assert_snapshot!("milestones_yaml", t.read("milestones.yaml"));
     assert_eq!(t.read("wiki/home.md"), "# Welcome\n\nProject wiki.\n");
 
-    // The draft prefix is not part of the title; files parse back.
     let mr2 = gled::doc::parse(
         gled::doc::Kind::Mr,
         &t.read("mrs/active/2-rework-settings.md"),
@@ -136,10 +134,8 @@ async fn pull_writes_the_tree_and_files_parse_back() {
     let parsed = gled::doc::parse(gled::doc::Kind::Mr, &mr1).unwrap();
     assert_eq!(parsed.iid, Some(1));
     assert_eq!(parsed.labels, ["frontend", "priority::high"]);
-    // System notes are hidden by default.
     assert!(!mr1.contains("requested review from"));
 
-    // A second pull with no changes rewrites nothing.
     let report = t.pull(&[]);
     assert!(
         files_detail(&report).starts_with("0 written, 0 moved, 0 removed"),
@@ -158,12 +154,10 @@ async fn local_edits_are_merged_and_state_changes_move_files() {
     );
     std::fs::write(t.ws().join(edited_path), &edited).unwrap();
 
-    // Unchanged remote: local edits stay, nothing is reported as conflicting.
     let report = t.pull(&[]);
     assert_eq!(t.read(edited_path), edited);
     assert!(!files_detail(&report).contains("local edits"), "{report:#}");
 
-    // Remote changes to MR 1 (edited locally) and MR 2 (closed remotely).
     t.serve_mrs(|mrs| {
         for m in mrs.iter_mut() {
             if m["iid"] == 1 {
@@ -178,7 +172,6 @@ async fn local_edits_are_merged_and_state_changes_move_files() {
     })
     .await;
     let report = t.pull(&[]);
-    // The local description edit and the remote title change are merged.
     let merged = t.read(edited_path);
     assert!(
         merged.contains("Implements the login page, v2."),
@@ -196,14 +189,12 @@ async fn local_edits_are_merged_and_state_changes_move_files() {
         report["files"]["merged"],
         serde_json::json!(["mrs/active/1-add-login-page.md"])
     );
-    // The pre-merge file was backed up.
     assert!(t.ws().join(".gled/backups").is_dir());
     assert!(!t.ws().join("mrs/active/2-rework-settings.md").exists());
     assert!(
         t.read("mrs/closed/2-rework-settings.md")
             .contains("state: closed")
     );
-    // The filename stays fixed even though the title changed remotely.
     assert!(!tree(&t.ws()).iter().any(|p| p.contains("remote")));
 }
 
@@ -245,7 +236,6 @@ async fn scaffolds_for_new_items() {
     let d = gled::doc::parse(gled::doc::Kind::Issue, &t.read("issues/new/broken-link.md")).unwrap();
     assert_eq!(d.title, "Broken link");
 
-    // Scaffolds are not touched by pull.
     t.pull(&[]);
     assert!(t.ws().join("issues/new/broken-link.md").exists());
 }

@@ -146,7 +146,6 @@ async fn init_project_by_path() {
     assert_eq!(cred.token.as_deref(), Some("glpat-good"));
     assert_eq!(cred.username.as_deref(), Some("root"));
 
-    // Re-init is refused.
     t.gled()
         .args([
             "init",
@@ -163,7 +162,6 @@ async fn init_project_by_path() {
         .code(2)
         .stderr(predicate::str::contains("already a gled workspace"));
 
-    // The stored token works for later commands.
     t.gled()
         .arg("-C")
         .arg(t.p("api"))
@@ -258,7 +256,6 @@ async fn init_group_recursive_with_filters_and_nested_init() {
     assert_eq!(root.meta_get("kind").unwrap().as_deref(), Some("group"));
     assert_eq!(root.index_list().unwrap().len(), 2);
 
-    // Children authenticate through the root's token.
     t.gled()
         .arg("-C")
         .arg(t.p("acme/backend/worker"))
@@ -267,7 +264,6 @@ async fn init_group_recursive_with_filters_and_nested_init() {
         .success()
         .stdout(predicate::str::contains(t.p("acme").display().to_string()));
 
-    // A nested init below the group root needs no URL or token and inherits.
     t.gled()
         .arg("-C")
         .arg(t.p("acme"))
@@ -276,7 +272,6 @@ async fn init_group_recursive_with_filters_and_nested_init() {
         .success()
         .stdout(predicate::str::contains("token: inherit"));
 
-    // But not below a project workspace.
     t.gled()
         .arg("-C")
         .arg(t.p("acme/api"))

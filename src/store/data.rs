@@ -71,7 +71,6 @@ pub fn collect_users(v: &Value, out: &mut Vec<Value>) {
             {
                 let id = map["id"].as_i64();
                 if !out.iter().any(|u| u["id"].as_i64() == id) {
-                    // Keep only user fields, not nested data.
                     let mut u = serde_json::Map::new();
                     for k in ["id", "username", "name", "state", "web_url", "locked"] {
                         if let Some(x) = map.get(k) {
@@ -1019,7 +1018,6 @@ mod tests {
             mark_missing_deleted(st.conn(), "merge_requests", &[]).unwrap(),
             1
         );
-        // A deleted row counts as changed when it reappears.
         assert!(upsert_mr(st.conn(), &mr2).unwrap().changed);
     }
 

@@ -161,7 +161,7 @@ fn ascii_screen() {
 #[test]
 fn log_split() {
     let mut a = app(false);
-    keys(&mut a, " "); // jump …
+    keys(&mut a, " ");
     let label = a.labels.get("job:9123").unwrap().to_string();
     keys(&mut a, &label);
     assert_eq!(a.focus, Focus::Log);
@@ -184,7 +184,7 @@ fn help_overlay() {
 #[test]
 fn confirm_dialog() {
     let mut a = app(false);
-    key(&mut a, KeyCode::Char('r')); // newest row: the failed job
+    key(&mut a, KeyCode::Char('r'));
     insta::assert_snapshot!(render(&mut a, 100, 16));
 }
 
@@ -192,7 +192,7 @@ fn confirm_dialog() {
 fn kind_toggles_and_search() {
     let mut a = app(false);
     assert_eq!(a.view().len(), 7);
-    keys(&mut a, "5"); // hide jobs
+    keys(&mut a, "5");
     assert!(a.view().iter().all(|e| e.kind != Kind::Job));
     keys(&mut a, "0");
     assert_eq!(a.view().len(), 7);
@@ -222,14 +222,12 @@ fn jump_labels_open_job_logs() {
         project_id: 7,
         job_id: 9124
     }));
-    // Pipeline labels open the jobs popup.
     a.focus = Focus::Stream;
     let pl = a.labels.get("pipeline:812").unwrap().to_string();
     keys(&mut a, &format!(" {pl}"));
     assert!(matches!(&a.popup, Some(Popup::Jobs { keys, .. }) if keys.len() == 2));
     key(&mut a, KeyCode::Enter);
     assert_eq!(a.tabs.len(), 2, "⏎ in the jobs popup opens the newest job");
-    // Closing tabs sends unwatch commands.
     key(&mut a, KeyCode::Char('x'));
     assert!(a.outbox.iter().any(|c| matches!(c, Command::UnwatchJob(_))));
 }
@@ -246,7 +244,6 @@ fn actions_ask_first() {
     key(&mut a, KeyCode::Char('y'));
     assert_eq!(a.outbox, [Command::Act(ActionReq::RetryJob(7, 9123))]);
 
-    // Merge: select the MR row, toggle squash, confirm with y (⏎ does nothing).
     a.outbox.clear();
     while a.selected().map(|e| e.kind) != Some(Kind::Mr) {
         key(&mut a, KeyCode::Char('j'));
@@ -266,7 +263,6 @@ fn actions_ask_first() {
         })]
     );
 
-    // Comment.
     a.outbox.clear();
     key(&mut a, KeyCode::Char('c'));
     keys(&mut a, "looks good");
@@ -281,7 +277,6 @@ fn actions_ask_first() {
         })]
     );
 
-    // Run a pipeline with a variable: the ref defaults to the row's ref.
     a.outbox.clear();
     key(&mut a, KeyCode::Char('R'));
     key(&mut a, KeyCode::Tab);
@@ -363,7 +358,7 @@ fn pause_holds_events() {
 #[test]
 fn log_panel_keys() {
     let mut a = app(false);
-    key(&mut a, KeyCode::Enter); // the failed job
+    key(&mut a, KeyCode::Enter);
     a.on_msg(Msg::Log(LogChunk {
         job_id: 9123,
         text: LOG.into(),
@@ -461,7 +456,6 @@ fn log_error_replaces_fetching_and_reopen_rewatches() {
     assert!(!screen.contains("fetching the log"), "{screen}");
     assert!(screen.contains("403 Forbidden"), "{screen}");
     assert!(screen.contains("stopped"), "{screen}");
-    // Back to the stream, open the job again: the watcher restarts.
     key(&mut a, KeyCode::Esc);
     open_failed_job(&mut a);
     assert_eq!(
@@ -500,7 +494,6 @@ fn retrying_log_error_does_not_rewatch_and_clears_on_success() {
 #[test]
 fn late_events_take_their_place_in_time() {
     let mut a = app(false);
-    // An older event arriving after newer ones goes below them, not on top.
     a.on_msg(Msg::Events(vec![ev(
         "ev:9",
         Kind::Push,

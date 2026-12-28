@@ -90,7 +90,6 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
         Some(set)
     };
 
-    // Plan every workspace first; confirm once.
     let mut units = Vec::new();
     for ws in workspaces {
         if let Some(u) = plan_unit(ctx, &ws, only.as_ref())? {
@@ -128,7 +127,6 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
         return Ok(blocked_exit);
     }
 
-    // Confirmation (ADR-0009).
     if args.yes {
         if merges > 0 && !args.allow_merge {
             return refuse(
@@ -218,7 +216,6 @@ fn plan_unit(ctx: &Ctx, ws: &Workspace, only: Option<&BTreeSet<String>>) -> Resu
         (None, Some(g)) => Owner::Group(g.parse()?),
         _ => return Ok(None),
     };
-    // Cheap exit: nothing changed locally.
     if crate::status::local_status(&ws.root, &store, None)?.is_empty() {
         return Ok(None);
     }

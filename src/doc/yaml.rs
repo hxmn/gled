@@ -3,7 +3,6 @@
 
 use serde_json::Value;
 
-/// Words that YAML parsers may read as something other than a string.
 const KEYWORDS: &[&str] = &[
     "true", "false", "yes", "no", "on", "off", "y", "n", "null", "~", "nan", ".nan", "inf", ".inf",
     "-.inf", "+.inf",

@@ -56,7 +56,6 @@ pub fn run(ctx: &Ctx, cmd: AuthCmd) -> Result<Exit> {
     }
 }
 
-/// Resolve which GitLab a command means: `--url`, else the workspace's recorded instance.
 fn resolve_target(chain: Option<&Chain>, url: Option<&str>) -> Result<Target> {
     if let Some(u) = url {
         return Ok(Target::from_url(u)?);
@@ -119,7 +118,6 @@ fn days_until(date: &str) -> Option<i64> {
     Some((d - today).get_days() as i64)
 }
 
-/// Store what the server said in the workspace's credentials row.
 fn record(ws: &Workspace, target: &Target, v: &Verification) -> Result<()> {
     let store = ws.store()?;
     if store.cred_get(&target.host)?.is_none() {

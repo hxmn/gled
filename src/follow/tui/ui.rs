@@ -11,7 +11,6 @@ use unicode_width::UnicodeWidthStr;
 use super::app::{App, Focus, Mode, Popup, job_name};
 use crate::follow::{FollowEvent, Kind, State};
 
-/// Below this terminal height the log panel only shows when focused or zoomed.
 const SPLIT_MIN_HEIGHT: u16 = 20;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -58,7 +57,6 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
-/// Truncate to `w` columns, ending with `…` when cut.
 fn trunc(s: &str, w: usize) -> String {
     if s.width() <= w {
         return s.to_string();
@@ -79,7 +77,6 @@ fn trunc(s: &str, w: usize) -> String {
     out
 }
 
-/// Like [`trunc`], with ASCII symbols in ASCII mode.
 fn fit(t: &super::theme::Theme, s: &str, w: usize) -> String {
     let s = trunc(&t.sym(s), w);
     if t.ascii { s.replace('…', "~") } else { s }
@@ -91,7 +88,6 @@ fn pad(s: &str, w: usize) -> String {
     format!("{s}{}", " ".repeat(n))
 }
 
-/// A line with `left` and `right` parts, padded to `width`.
 fn spread(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Line<'static> {
     let lw: usize = left.iter().map(|s| s.content.width()).sum();
     let rw: usize = right.iter().map(|s| s.content.width()).sum();
@@ -260,7 +256,6 @@ fn stream(f: &mut Frame, area: Rect, app: &mut App) {
             .min(18)
     };
     let shown = || view.iter().enumerate().skip(off).take(h);
-    // Wider only when a row from another day is on screen.
     let tw = shown()
         .map(|(_, e)| app.time(&e.at).width())
         .max()
@@ -462,7 +457,6 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
     app.log_height = h;
 }
 
-/// A tab's fetch error and what happens next.
 fn tab_error(tab: &super::app::Tab) -> String {
     match &tab.error {
         Some((e, true)) => format!("{e} (retrying every 3s)"),
@@ -471,7 +465,6 @@ fn tab_error(tab: &super::app::Tab) -> String {
     }
 }
 
-/// The newest captured diagnostics (`d`).
 fn debug_pane(f: &mut Frame, area: Rect, app: &App) {
     let t = app.theme();
     let h = area.height.saturating_sub(2) as usize;
@@ -502,12 +495,10 @@ fn debug_pane(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(body).block(b), area);
 }
 
-/// `key word  key word` hints: keys accented.
 fn hints(app: &App, text: &str) -> Line<'static> {
     hints_fit(app, text, usize::MAX)
 }
 
-/// Hints that fit `width`: items are dropped from the end, but `? help` stays.
 fn hints_fit(app: &App, text: &str, width: usize) -> Line<'static> {
     let t = app.theme();
     let text = t.sym(text);

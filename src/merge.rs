@@ -81,7 +81,6 @@ pub fn has_markers(text: &str) -> bool {
     false
 }
 
-/// Scalar merge: `Ok(value)` or `Err((local, remote))` on conflict.
 fn merge_scalar<T: PartialEq + Clone>(base: &T, local: &T, remote: &T) -> Result<T, (T, T)> {
     if local == remote || local == base {
         Ok(remote.clone())
@@ -92,9 +91,7 @@ fn merge_scalar<T: PartialEq + Clone>(base: &T, local: &T, remote: &T) -> Result
     }
 }
 
-/// Set merge: apply base→local additions and removals onto the remote set (remote order first).
-/// Sets cannot conflict: an item one side added was absent from the base, so the other side
-/// cannot have removed it.
+// Sets cannot conflict: what one side added, the other cannot have removed (ADR-0008).
 fn merge_set(base: &[String], local: &[String], remote: &[String]) -> Vec<String> {
     let b: BTreeSet<&String> = base.iter().collect();
     let l: BTreeSet<&String> = local.iter().collect();
@@ -162,7 +159,6 @@ pub fn merge_docs(base: &Document, local: &Document, remote: &Document) -> Merge
         text_conflicts.push("description".into());
     }
 
-    // Threads: remote is the truth; carry local pending work over.
     let base_threads: BTreeMap<&str, &Thread> =
         base.threads.iter().map(|t| (t.id.as_str(), t)).collect();
     let local_threads: BTreeMap<&str, &Thread> =
@@ -259,7 +255,6 @@ mod tests {
 
     #[test]
     fn scalar_table() {
-        // (base, local, remote) -> (result, conflict)
         let cases = [
             ("T", "T", "T", "T", false),
             ("T", "L", "T", "L", false),
@@ -298,11 +293,10 @@ mod tests {
     #[test]
     fn sets_apply_both_sides() {
         let (base, mut local, mut remote) = (doc(), doc(), doc());
-        local.labels = vec!["a".into(), "c".into()]; // -b +c
-        remote.labels = vec!["a".into(), "b".into(), "d".into()]; // +d
+        local.labels = vec!["a".into(), "c".into()];
+        remote.labels = vec!["a".into(), "b".into(), "d".into()];
         let m = merge_docs(&base, &local, &remote);
         assert_eq!(m.doc.labels, ["a", "d", "c"]);
-        // Both remove the same item; one side re-adds what the other removed.
         let mut l2 = doc();
         l2.labels = vec!["a".into()];
         let mut r2 = doc();
@@ -333,7 +327,6 @@ mod tests {
         );
         assert!(m.doc.description.contains(MARKER_REMOTE));
         assert!(doc_has_conflicts(&m.doc));
-        // Markers survive a render/parse round trip.
         let text = crate::doc::render(&m.doc);
         assert!(doc_has_conflicts(
             &crate::doc::parse(Kind::Mr, &text).unwrap()
@@ -365,7 +358,6 @@ mod tests {
         assert_eq!(m.doc.threads.len(), 2);
         assert_eq!(m.doc.new_comments, ["new one"]);
 
-        // Thread deleted remotely: the reply becomes a new comment.
         let mut remote = doc();
         remote.threads.clear();
         let m = merge_docs(&base, &local, &remote);

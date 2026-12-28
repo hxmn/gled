@@ -119,14 +119,12 @@ async fn list_and_view_are_local() {
         .success()
         .stdout(predicates::str::contains("== jobs"));
     t.gled().args(["mr", "view", "99"]).assert().code(1);
-    // No requests besides the initial pull.
     assert!(t.writes().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actions_confirm_and_send_the_right_requests() {
     let t = T::new().await;
-    // Without --yes and without a TTY: refused.
     t.gled().args(["mr", "approve", "1"]).assert().code(3);
     t.gled().args(["mr", "merge", "1"]).assert().code(3);
     assert!(t.writes().await.is_empty());
@@ -298,7 +296,6 @@ async fn git_checkout_and_create() {
         .stdout(predicates::str::contains(
             "created feature/login tracking origin/feature/login",
         ));
-    // Already present locally: just switch, never reset.
     git(&clone, &["checkout", "-q", "main"]);
     t.gled()
         .args(["mr", "checkout", "1"])
@@ -314,7 +311,6 @@ async fn git_checkout_and_create() {
         .unwrap();
     assert_eq!(mr1["local"], "yes", "{v}");
 
-    // mr create from a new local branch.
     git(&clone, &["checkout", "-q", "-b", "feat/new"]);
     git(
         &clone,
@@ -367,7 +363,6 @@ async fn git_checkout_and_create() {
     assert_eq!(body(&post)["source_branch"], "feat/new");
     assert_eq!(body(&post)["target_branch"], "main");
     assert_eq!(body(&post)["title"], "Draft: Add the new thing");
-    // The branch was pushed to the remote.
     let out = Command::new("git")
         .arg("-C")
         .arg(&remote)

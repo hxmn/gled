@@ -25,7 +25,6 @@ fn glob(p: Option<&str>) -> Result<Option<GlobMatcher>, String> {
     .transpose()
 }
 
-/// A ref glob; a leading `!` inverts it (`!main` = every ref but main, refless items included).
 struct RefFilter {
     matcher: GlobMatcher,
     negate: bool,
@@ -41,7 +40,6 @@ impl RefFilter {
         Ok(glob(Some(pat))?.map(|matcher| Self { matcher, negate }))
     }
 
-    /// Whether an item with this ref (`None` = no ref) is selected.
     fn selects(&self, git_ref: Option<&str>) -> bool {
         let m = git_ref.is_some_and(|r| self.matcher.is_match(r));
         m != self.negate
@@ -101,7 +99,6 @@ fn has_artifacts(job: &Value) -> bool {
 pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactSelection, String> {
     let ref_glob = RefFilter::new(opts.ref_glob.as_deref())?;
     let job_glob = glob(opts.job_glob.as_deref())?;
-    // Latest successful pipeline per ref.
     let mut latest: BTreeMap<String, i64> = BTreeMap::new();
     for j in jobs {
         let p = &j["pipeline"];
@@ -310,8 +307,6 @@ fn oplog(store: &Store, entity: &str, request: &str, result: &str) {
 /// Called once per finished item, so the CLI can show progress.
 pub type OnItem<'a> = &'a (dyn Fn() + Sync);
 
-/// Delete `(id, size, request)` items concurrently, logging each and calling `on_item` as each
-/// one finishes (deleted, skipped or failed).
 async fn delete_all(
     client: &Client,
     store: &Store,
@@ -461,7 +456,7 @@ pub async fn package_sizes(
     let mut gone = BTreeSet::new();
     while let Some(joined) = set.join_next().await {
         on_item();
-        // A panicked task is a bug in this module; the size simply stays unknown (0).
+        // A panicked task leaves the size unknown instead of ending the run (ADR-0019).
         let Ok((idx, files)) = joined else {
             continue;
         };
@@ -535,7 +530,7 @@ mod tests {
                 "success",
                 "2026-09-10T00:00:00Z",
                 &[("archive", 200)],
-            ), // latest success on main
+            ),
             job(
                 3,
                 "test",
@@ -544,7 +539,7 @@ mod tests {
                 "success",
                 "2026-09-10T00:00:00Z",
                 &[("trace", 5)],
-            ), // trace only
+            ),
             job(
                 4,
                 "build",
@@ -562,7 +557,7 @@ mod tests {
                 "failed",
                 "2026-10-05T00:00:00Z",
                 &[("archive", 70)],
-            ), // too new
+            ),
             json!({"id": 6, "name": "x", "ref": "main", "finished_at": null, "created_at": "2026-08-01T00:00:00Z",
                    "pipeline": {"id": 5, "ref": "main", "status": "failed"}, "artifacts": [{"file_type": "junit", "size": 9}]}),
         ];
@@ -606,8 +601,8 @@ mod tests {
         let pkgs = vec![
             p(1, "tool", "generic", "1.0", "2026-08-01T00:00:00Z"),
             p(2, "tool", "generic", "1.1", "2026-09-01T00:00:00Z"),
-            p(3, "tool", "generic", "1.2", "2026-10-10T00:00:00Z"), // newest: kept
-            p(4, "tool", "npm", "1.0", "2026-08-01T00:00:00Z"),     // other type: own group, kept
+            p(3, "tool", "generic", "1.2", "2026-10-10T00:00:00Z"),
+            p(4, "tool", "npm", "1.0", "2026-08-01T00:00:00Z"),
             p(5, "lib", "generic", "0.1", "2026-08-01T00:00:00Z"),
         ];
         let opts = PackageOpts {
@@ -640,8 +635,6 @@ mod tests {
         s.candidates.iter().map(|c| c.package_id).collect()
     }
 
-    // ADR-0018: refs come from `pipeline` (or the deprecated `pipelines`); `--ref` supports `!`
-    // and is applied after `--keep-latest`.
     #[test]
     fn package_ref_filter() {
         let p = |id: i64, at: &str, pipeline: Value| {
@@ -670,12 +663,12 @@ mod tests {
                 "2026-08-03T00:00:00Z",
                 json!({"pipelines": [{"ref": "feature/b"}]}),
             ),
-            p(4, "2026-08-04T00:00:00Z", Value::Null), // published outside CI
+            p(4, "2026-08-04T00:00:00Z", Value::Null),
             p(
                 5,
                 "2026-08-05T00:00:00Z",
                 json!({"pipeline": {"ref": "feature/c"}}),
-            ), // newest: kept
+            ),
         ];
         let opts = |r: Option<&str>| PackageOpts {
             cutoff: cutoff(),

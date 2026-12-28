@@ -119,7 +119,6 @@ mod tests {
         assert!(f.ends_with("- First."));
     }
 
-    /// ADR-0010 guard: every version bump must come with a changelog section.
     #[test]
     fn changelog_has_current_version() {
         let version = env!("CARGO_PKG_VERSION");
@@ -133,7 +132,6 @@ mod tests {
         );
     }
 
-    /// The newest released section must be the current version (no stale bump).
     #[test]
     fn current_version_is_newest() {
         let newest = sections(CHANGELOG)

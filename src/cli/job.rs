@@ -68,7 +68,7 @@ pub fn run(ctx: &Ctx, cmd: JobCmd) -> Result<Exit> {
                 .unwrap_or("")
                 .to_string();
             if FINISHED.contains(&status.as_str()) {
-                // One last read in case output arrived together with the status change.
+                // Output can arrive together with the final status, so read once more (ADR-0021).
                 let text = r.client.get_text(&a::job_trace(pid, id)).await?;
                 if text.len() > printed {
                     let _ = std::io::stdout()

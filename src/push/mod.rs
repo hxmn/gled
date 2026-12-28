@@ -182,13 +182,11 @@ pub enum Payload {
         slug: String,
         format: String,
         base: Option<String>,
-        /// `None`: deleted locally.
         content: Option<String>,
         row: Option<DocRow>,
     },
     List {
         labels: bool,
-        /// Base entries (JSON of `LabelEntry`/`MilestoneEntry`).
         base: Value,
         row: DocRow,
     },
@@ -273,7 +271,6 @@ impl<'a> PlanCtx<'a> {
         }
     }
 
-    /// Username -> user id via the users table, then the API.
     async fn user_id(&self, username: &str) -> Result<Option<i64>, crate::api::ApiError> {
         if let Some(cached) = self.users.borrow().get(username) {
             return Ok(*cached);
@@ -313,7 +310,6 @@ impl<'a> PlanCtx<'a> {
         Ok(ids)
     }
 
-    /// Milestone title -> global id (project milestones first).
     fn milestone_id(&self, title: &str) -> Option<i64> {
         self.store
             .conn()

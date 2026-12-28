@@ -88,7 +88,7 @@ pub struct PackageArgs {
     pub all: bool,
 }
 
-/// Extra package listings for `--all`: statuses GitLab leaves out without a `status` filter.
+// GitLab hides these statuses unless a request asks for them (ADR-0018).
 const HIDDEN_STATUSES: [&str; 3] = ["hidden", "processing", "pending_destruction"];
 
 enum Sel {
@@ -102,7 +102,6 @@ struct Unit {
     client: Client,
     pid: u64,
     sel: Sel,
-    /// Where package sizes came from (default for artifacts).
     sizes: SizeSource,
 }
 
@@ -272,7 +271,6 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
     Ok(exit_for(&units, &results))
 }
 
-/// Fetch every page of `req`, updating the spinner with the running count.
 fn fetch_all(
     ctx: &Ctx,
     client: &Client,
@@ -359,7 +357,7 @@ fn select(
                 let req = w::packages(pid, ty, status, p.all);
                 match fetch_all(ctx, &client, req, pb, &label, &what) {
                     Ok(v) => lists.push(v),
-                    // Package registry disabled, or no access to it: nothing to delete.
+                    // A disabled or forbidden package registry means nothing to delete (ADR-0021).
                     Err(e)
                         if e.status().map(|s| s.as_u16()) == Some(404)
                             || e.status().map(|s| s.as_u16()) == Some(403) =>
@@ -388,7 +386,6 @@ fn select(
             if let Some(pb) = pb {
                 pb.set_message(format!("{label}: sizing packages 0/{n}"));
             }
-            // Sizes from the last pull; only packages published since then are fetched.
             let known = remove::local_package_sizes(&store)?;
             sizes = ctx.block_on(remove::package_sizes(
                 &client, pid, &mut s, &known, &on_item,
@@ -427,7 +424,6 @@ fn print_json(ctx: &Ctx, units: &[Unit], results: &[Deleted]) -> Result<()> {
     Ok(())
 }
 
-/// List package issues under a heading: id, name, version, status and the error (first 20).
 fn issue_lines(out: &mut Vec<String>, heading: &str, issues: &[remove::PackageIssue]) {
     if issues.is_empty() {
         return;
@@ -444,7 +440,6 @@ fn issue_lines(out: &mut Vec<String>, heading: &str, issues: &[remove::PackageIs
     }
 }
 
-/// Exit code from what went wrong: unknown sizes and failed deletions are partial failures.
 fn exit_for(units: &[Unit], results: &[Deleted]) -> Exit {
     let size_errors = units.iter().any(|u| match &u.sel {
         Sel::Packages(s) => !s.size_unknown.is_empty(),

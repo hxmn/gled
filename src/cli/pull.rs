@@ -57,7 +57,6 @@ pub(super) const SPIN: &str = "{spinner} [{elapsed}] {wide_msg}";
 /// Groups (project pull) or projects (root pull) done/total, then what is running.
 pub(super) const BAR: &str = "{spinner} [{elapsed}] [{bar:20}] {pos}/{len} {prefix} {wide_msg}";
 
-/// What a running resource group is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum Doing {
     Started,
@@ -65,7 +64,6 @@ enum Doing {
     Items(usize, usize),
 }
 
-/// One project being pulled: its resource groups started/finished and the running ones.
 #[derive(Debug, Default)]
 struct ProjectState {
     started: usize,
@@ -87,18 +85,14 @@ impl ProjectState {
     }
 }
 
-/// Live state of a pull, fed by [`sync::Step`] events and rendered as one progress line.
 #[derive(Debug, Default)]
 struct PullView {
-    /// `Some(n)` once a root announced its `n` child projects.
     projects_total: Option<usize>,
     projects_done: usize,
     phase: Option<String>,
-    /// Projects in start order.
     projects: Vec<(String, ProjectState)>,
 }
 
-/// What to draw: `bar` is `Some((pos, len, unit))` when there is something to count.
 #[derive(Debug, PartialEq)]
 struct Frame {
     bar: Option<(u64, u64, &'static str)>,
@@ -199,7 +193,6 @@ impl PullView {
     }
 }
 
-/// Wire a [`PullView`] to a progress bar; `None` when progress is disabled.
 fn view_progress(ctx: &Ctx) -> (Progress, Option<ProgressBar>) {
     let Some(pb) = progress::spinner(ctx, SPIN, "connecting") else {
         return (sync::no_progress(), None);
@@ -207,12 +200,12 @@ fn view_progress(ctx: &Ctx) -> (Progress, Option<ProgressBar>) {
     let view = Mutex::new((PullView::default(), false));
     let bar = pb.clone();
     let cb: Progress = Arc::new(move |label: &str, step: Step<'_>| {
-        // A poisoned lock only means an earlier callback panicked; keep drawing.
+        // A poisoned lock still holds a valid view, so keep drawing (ADR-0021).
         let mut guard = view.lock().unwrap_or_else(|e| e.into_inner());
         let (v, counting) = &mut *guard;
         v.apply(label, step);
         let f = v.frame();
-        // Text first, then numbers and style, so no frame shows a bar with a stale label.
+        // Setting the text first avoids a frame with a stale label (ADR-0021).
         bar.set_message(f.msg);
         match f.bar {
             Some((pos, len, unit)) => {

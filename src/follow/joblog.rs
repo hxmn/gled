@@ -42,7 +42,6 @@ pub struct Log {
     pub sections: Vec<Section>,
 }
 
-/// Split `2026-10-21T23:14:13.884123Z 00O+text` into (`23:14:13`, continuation, `text`).
 fn split_timestamp(raw: &str) -> (Option<&str>, bool, &str) {
     let b = raw.as_bytes();
     let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
@@ -100,8 +99,6 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// What a terminal shows of a line containing carriage returns: the text after the last `\r`,
-/// without erase-line codes.
 fn settle(s: &str) -> String {
     let last = s.rsplit('\r').find(|p| !strip_ansi(p).trim().is_empty());
     last.unwrap_or("")
@@ -113,8 +110,7 @@ const START: &str = "section_start:";
 const END: &str = "section_end:";
 
 pub fn parse(text: &str) -> Log {
-    // 1. Logical lines: join `+` continuations. The runner breaks lines after a `\r` too
-    //    (`section_start:…\r` + `\n` + `…+\e[0Kheader`), so `\r` is only stripped after joining.
+    // The runner also breaks lines after `\r`, so join them before stripping it (ADR-0021).
     let mut logical: Vec<(Option<String>, String)> = Vec::new();
     let mut pieces: Vec<&str> = text.split('\n').collect();
     if pieces.last() == Some(&"") {
@@ -128,7 +124,6 @@ pub fn parse(text: &str) -> Log {
         }
     }
 
-    // 2. Section markers.
     let mut log = Log::default();
     let mut stack: Vec<usize> = Vec::new();
     for (ts, body) in logical {
@@ -314,13 +309,11 @@ mod tests {
         let folds = log.default_folds(false);
         assert_eq!(folds, [true, false, false]);
         assert_eq!(log.visible(&folds), [0, 2, 3, 4, 5, 6]);
-        // Folding step_script hides its body and the nested section, not its header.
         assert_eq!(log.visible(&[true, true, false]), [0, 2, 6]);
     }
 
     #[test]
     fn runner_timestamped_sections() {
-        // As GitLab Runner 18.11 writes it (captured from the e2e instance).
         let text = "2026-10-22T17:30:45.143972Z 00O \x1b[0KRunning with gitlab-runner 18.11.4\x1b[0;m\n\
                     2026-10-22T17:30:45.144010Z 00O section_start:1792690245:prepare_executor\r\n\
                     2026-10-22T17:30:45.144011Z 00O+\x1b[0K\x1b[0K\x1b[36;1mPreparing the \"shell\" executor\x1b[0;m\x1b[0;m\n\

@@ -264,6 +264,9 @@ add and delete. gled therefore refetches discussions when the parent changed, wh
 `GET /projects/:id/events?action=commented&after=YYYY-MM-DD` lists a comment on it (the events carry
 `note.noteable_type` and `noteable_iid`), and always for open items (ADR-0015).
 
+**Events `after`** counts whole days and is exclusive: `after=2026-10-21` returns events from
+2026-10-22 on. To get the events since a time, ask from the day before and filter.
+
 **Writes.** There is no `If-Match`.
 - Before writing: re-GET and compare `updated_at` and a content hash.
 - After writing: re-read.

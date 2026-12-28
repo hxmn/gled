@@ -100,7 +100,6 @@ mod tests {
         let f = follow_options(opts.clone());
         assert_eq!(f.timeout, FOLLOW_TIMEOUT);
         assert_eq!(f.retry.max_attempts, 2);
-        // A stricter api.timeout wins.
         opts.timeout = Duration::from_secs(5);
         assert_eq!(follow_options(opts).timeout, Duration::from_secs(5));
     }

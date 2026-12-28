@@ -47,7 +47,7 @@ pub enum ApiError {
         url: String,
         message: String,
         hint: String,
-        /// Kept for inspection; deliberately not a `#[source]` (the message already has it).
+        // Not a `#[source]`: the message already includes it (ADR-0021).
         cause: reqwest::Error,
     },
     #[error("{method} {url}: unexpected response: {message}")]
@@ -92,7 +92,6 @@ impl ApiError {
     ) -> Self {
         let reason = status.canonical_reason().unwrap_or("request failed");
         let mut message = error_message(body).unwrap_or_else(|| reason.to_string());
-        // GitLab often repeats the status ("404 Project Not Found"); keep only the new part.
         if let Some(rest) = message.strip_prefix(&format!("{} ", status.as_u16())) {
             message = rest.to_string();
         }
@@ -156,14 +155,12 @@ fn scopes_hint(scopes: &Option<String>) -> String {
     }
 }
 
-/// `Bearer realm="...", error="insufficient_scope", scope="api"` -> `api`.
 fn scope_from_www_authenticate(h: &str) -> Option<String> {
     let idx = h.find("scope=\"")?;
     let rest = &h[idx + 7..];
     rest.find('"').map(|end| rest[..end].to_string())
 }
 
-/// The deepest cause's message (the useful part of hyper/reqwest error chains).
 fn innermost(err: &dyn std::error::Error) -> String {
     let mut cur: &dyn std::error::Error = err;
     while let Some(next) = cur.source() {

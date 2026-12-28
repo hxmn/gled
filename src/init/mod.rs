@@ -247,7 +247,6 @@ pub fn create_children(root: &Workspace, target: &Target, planned: &Planned) -> 
     out
 }
 
-/// Returns `Ok(false)` if `dir` already is the workspace of this project.
 fn create_child(
     root: &Workspace,
     target: &Target,

@@ -124,7 +124,6 @@ pub enum Command {
     Act(ActionReq),
 }
 
-/// Statuses after which a job/pipeline no longer changes.
 fn finished(status: &str) -> bool {
     !State::from_ci(status).active()
 }
@@ -138,7 +137,6 @@ pub struct Engine {
     first: bool,
     cutoff: jiff::Timestamp,
     ci_seen: HashMap<String, String>,
-    /// Active pipeline id -> project id.
     active: BTreeMap<i64, u64>,
     pipelines_after: HashMap<u64, String>,
     rr: usize,
@@ -150,7 +148,6 @@ pub struct Engine {
     websocket: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
-/// `(kind, iid)` of MRs/issues where `me` is author, assignee or reviewer.
 fn mine_index(store: &crate::store::Store, me: &str) -> Vec<(Kind, i64)> {
     let sql = "SELECT 'mr', m.iid FROM merge_requests m JOIN users u ON u.username = ?1
                WHERE m.deleted_at IS NULL AND (m.author_id = u.id
@@ -173,7 +170,6 @@ fn mine_index(store: &crate::store::Store, me: &str) -> Vec<(Kind, i64)> {
     }
 }
 
-/// Normalizer context for a target (a free function so it borrows only the config).
 fn ctx<'a>(
     cfg: &'a Config,
     t: &'a Target,
@@ -205,7 +201,7 @@ impl Engine {
         );
         let mut mine = HashSet::new();
         if let Some(me) = &cfg.me {
-            // One store at a time: a group or instance root may hold hundreds of projects.
+            // One store at a time: a root can hold hundreds of projects (ADR-0021).
             for (pid, root) in &dbs.roots {
                 let Ok(store) = crate::store::Store::open(&Dbs::path(root)) else {
                     continue;
@@ -250,7 +246,6 @@ impl Engine {
     /// Run until the receiver of `tx` is dropped.
     pub async fn run(mut self, tx: mpsc::Sender<Msg>, mut cmds: Option<mpsc::Receiver<Command>>) {
         let mut logs = Watchers::new(self.client.clone(), tx.clone());
-        // Commands that arrived during a poll and wait for it to end.
         let mut queued: std::collections::VecDeque<Command> = std::collections::VecDeque::new();
         loop {
             let started = Instant::now();
@@ -258,7 +253,7 @@ impl Engine {
             tracing::debug!("poll #{}: start", self.tick);
             let mut out = Vec::new();
             let mut last_error = None;
-            // Job logs open while a (possibly slow) poll runs; other commands wait for it.
+            // A poll can be slow, so job logs open during it; other commands wait (ADR-0021).
             let polled = {
                 let poll = self.poll(&mut out);
                 tokio::pin!(poll);
@@ -285,7 +280,7 @@ impl Engine {
                 self.client.request_count() - requests
             );
             self.materialize(false).await;
-            // One batch mixes sources (feed, pipelines, jobs); show it in time order.
+            // A batch mixes the feed, pipelines and jobs, so sort it by time (ADR-0021).
             out.sort_by_cached_key(|e| e.at.parse::<jiff::Timestamp>().ok());
             if !out.is_empty() && tx.send(Msg::Events(out)).await.is_err() {
                 break;
@@ -306,7 +301,6 @@ impl Engine {
             if tx.send(Msg::Status(status)).await.is_err() {
                 break;
             }
-            // Wait for the next tick, handling commands meanwhile.
             let deadline = tokio::time::Instant::from_std(started + self.cfg.interval);
             loop {
                 let cmd = match queued.pop_front() {
@@ -336,7 +330,7 @@ impl Engine {
                         if tx.send(Msg::Action { ok, message }).await.is_err() {
                             return;
                         }
-                        break; // poll right away to show the effect
+                        break;
                     }
                 }
             }
@@ -350,7 +344,6 @@ impl Engine {
         self.materialize(true).await;
     }
 
-    /// One polling round.
     async fn poll(&mut self, out: &mut Vec<FollowEvent>) -> Result<(), String> {
         let mut errors = Vec::new();
         let active_projects = match self.feed(out).await {
@@ -380,7 +373,6 @@ impl Engine {
         }
     }
 
-    /// The activity feed; returns the projects that had events.
     async fn feed(&mut self, out: &mut Vec<FollowEvent>) -> Result<BTreeSet<u64>, String> {
         let mut req = if self.cfg.feed_all {
             Request::get("events").query("scope", "all")
@@ -388,10 +380,9 @@ impl Engine {
             Request::get(format!("projects/{}/events", self.targets[0].id))
         };
         req = req.query("sort", "desc").query("per_page", 100);
-        // Until the first feed event is seen (no high-water mark yet), `--since` bounds the
-        // feed. Not only on the first poll: a quiet start used to pull 500 old events next.
+        // Every poll before the first event needs the cutoff, not only the first poll (ADR-0021).
         if self.hwm.is_none() {
-            // `after` has day granularity (exclusive): the day before the cutoff.
+            // `after` is exclusive and counts whole days, so ask from the day before (SPEC-0001).
             let day = self
                 .cutoff
                 .to_zoned(jiff::tz::TimeZone::UTC)
@@ -463,7 +454,6 @@ impl Engine {
         Ok(projects)
     }
 
-    /// Projects whose CI to poll this tick (bounded by the request budget).
     fn ci_projects(&mut self, active: &BTreeSet<u64>) -> Vec<u64> {
         if !self.cfg.feed_all {
             return vec![self.targets[0].id];
@@ -514,7 +504,6 @@ impl Engine {
             let next = crate::sync::minus_minutes(max, 1).unwrap_or_else(|| max.to_string());
             self.pipelines_after.insert(pid, next);
         }
-        // Pipelines needing a jobs fetch: changed ones, active ones of this project.
         let mut todo: BTreeMap<i64, Value> = BTreeMap::new();
         let recent: BTreeSet<i64> = {
             let mut ids: Vec<i64> = list.iter().filter_map(|p| p["id"].as_i64()).collect();
@@ -532,7 +521,6 @@ impl Engine {
             if changed && (!self.first || !finished(status) || recent.contains(&id)) {
                 todo.insert(id, p.clone());
             } else if changed {
-                // First round, old finished pipeline: show it without fetching jobs.
                 self.ci_seen.insert(format!("pipeline:{id}"), fp);
                 let mine = |_: Kind, _: i64| false;
                 out.extend(from_pipeline(&ctx(&self.cfg, &t, &mine), p, None));
@@ -652,7 +640,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Refresh an MR/issue (and its discussions) into its workspace DB.
     async fn refresh_item(&mut self, pid: u64, kind: Kind, iid: i64) {
         let Some(db) = self.dbs.get(pid).await else {
             return;
@@ -679,7 +666,6 @@ impl Engine {
         }
     }
 
-    /// Re-materialize files of changed workspaces, at most every 15 s unless `force`.
     async fn materialize(&mut self, force: bool) {
         let recent = self
             .last_materialize
@@ -705,7 +691,6 @@ impl Engine {
         self.last_materialize = Some(Instant::now());
     }
 
-    /// Execute a confirmed action; returns (ok, message).
     async fn act(&mut self, req: ActionReq) -> (bool, String) {
         use crate::api::endpoints::write as w;
         let (pid, desc, request) = match &req {
@@ -804,15 +789,11 @@ impl Engine {
     }
 }
 
-/// Workspace DBs kept open at once. Each holds 3 file descriptors (database, WAL, shared
-/// memory), and macOS allows 256 per process by default (PLAN-0024).
+// Each open database holds 3 descriptors, and macOS allows 256 per process (ADR-0021).
 const MAX_OPEN_DBS: usize = 16;
 
-/// The watched projects' workspace DBs, opened on demand; the least recently used one is closed
-/// when more than [`MAX_OPEN_DBS`] would be open.
 struct Dbs {
     roots: HashMap<u64, PathBuf>,
-    /// Least recently used first.
     open: std::collections::VecDeque<(u64, Db)>,
 }
 
@@ -828,7 +809,6 @@ impl Dbs {
         root.join(".gled/gled.db")
     }
 
-    /// The DB of project `pid`, if it has a workspace that opens.
     async fn get(&mut self, pid: u64) -> Option<Db> {
         if let Some(i) = self.open.iter().position(|(p, _)| *p == pid) {
             let e = self.open.remove(i)?;
@@ -842,7 +822,6 @@ impl Dbs {
             .ok()?
             .ok()?;
         if self.open.len() >= MAX_OPEN_DBS {
-            // Tasks still using it keep their clone; the file closes when they finish.
             self.open.pop_front();
         }
         let db = Db::new(store);
@@ -851,7 +830,6 @@ impl Dbs {
     }
 }
 
-/// The next UI command; never resolves once the UI's sender is gone.
 async fn next_cmd(cmds: &mut Option<mpsc::Receiver<Command>>) -> Command {
     loop {
         match cmds {
@@ -866,11 +844,9 @@ async fn next_cmd(cmds: &mut Option<mpsc::Receiver<Command>>) -> Command {
 
 /// Deadline of one job-log fetch (status and trace, retries included), PLAN-0023.
 pub const LOG_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
-/// Pause between job-log fetches while the job runs (and after a failed fetch).
 const LOG_EVERY: Duration = Duration::from_secs(3);
 
-/// Job-log watchers by job id. Kept outside [`Engine`] so the UI's commands reach it while a
-/// poll runs.
+// Watchers live outside the engine so commands reach them during a poll (ADR-0021).
 struct Watchers {
     client: Client,
     tx: mpsc::Sender<Msg>,
@@ -886,7 +862,6 @@ impl Watchers {
         }
     }
 
-    /// Start watching, unless a watcher for the job still runs (a stopped one is replaced).
     fn watch(&mut self, pid: u64, job_id: i64) {
         if self.tasks.get(&job_id).is_some_and(|h| !h.is_finished()) {
             tracing::debug!("job {job_id}: already watched");
@@ -918,20 +893,16 @@ impl Watchers {
     }
 }
 
-/// A failed job-log fetch: the message, and whether retrying can help.
 #[derive(Debug, PartialEq, Eq)]
 struct LogFailure {
     error: String,
     retry: bool,
 }
 
-/// 401/403/404 won't change by asking again.
 fn permanent(e: &crate::api::ApiError) -> bool {
     matches!(e.status().map(|s| s.as_u16()), Some(401 | 403 | 404))
 }
 
-/// Follow a job's log: fetch status and trace every `every` while the job runs, then once more.
-/// Each fetch must finish within `deadline`; failures go to the UI as [`Msg::LogError`].
 async fn watch_log(
     client: Client,
     pid: u64,
@@ -977,7 +948,6 @@ async fn watch_log(
     }
 }
 
-/// One fetch of a job's status and trace, within `deadline`.
 async fn fetch_log(
     client: &Client,
     pid: u64,
@@ -1006,7 +976,6 @@ async fn fetch_log(
     let left = deadline.saturating_sub(started.elapsed());
     let text = match tokio::time::timeout(left, client.get_text(&a::job_trace(pid, job_id))).await {
         Err(_) => return Err(late("job log")),
-        // No trace (yet): an empty log.
         Ok(Err(e)) if e.status().map(|s| s.as_u16()) == Some(404) => String::new(),
         Ok(Err(e)) => {
             return Err(LogFailure {
@@ -1060,7 +1029,6 @@ mod tests {
             .await;
     }
 
-    /// The first message of a watcher, then stop it.
     async fn first(server: &MockServer, deadline: Duration) -> Msg {
         let (tx, mut rx) = mpsc::channel(8);
         let h = tokio::spawn(watch_log(
@@ -1081,8 +1049,6 @@ mod tests {
 
     #[tokio::test]
     async fn workspace_dbs_open_on_demand_and_stay_bounded() {
-        // Regression (PLAN-0024): one DB per project stayed open, 3 descriptors each, and a group
-        // with ~80 initialized projects ran out of macOS's 256 file descriptors.
         let dir = tempfile::tempdir().unwrap();
         let targets: Vec<Target> = (1..=40)
             .map(|id| {
@@ -1112,7 +1078,6 @@ mod tests {
             assert!(engine.dbs.get(pid).await.is_some(), "project {pid}");
             assert!(engine.dbs.open.len() <= MAX_OPEN_DBS);
         }
-        // The most recently used stay open and are reused.
         assert_eq!(engine.dbs.open.back().map(|(p, _)| *p), Some(40));
         assert!(engine.dbs.get(40).await.is_some());
         assert_eq!(engine.dbs.open.len(), MAX_OPEN_DBS);
@@ -1121,9 +1086,6 @@ mod tests {
 
     #[tokio::test]
     async fn quiet_start_does_not_pull_old_feed_events_later() {
-        // Regression (PLAN-0025): with no feed event in the --since window, the first poll left
-        // no high-water mark, and the next poll fetched the feed without the cutoff: up to 500 old
-        // events, shown above newer ones.
         let server = MockServer::start().await;
         let old: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/gitlab/web/events_all.json"
@@ -1311,7 +1273,6 @@ mod tests {
             ResponseTemplate::new(200).set_body_string("done\n"),
         )
         .await;
-        // Everything the poll asks for answers slowly.
         Mock::given(wiremock::matchers::any())
             .respond_with(
                 ResponseTemplate::new(200)

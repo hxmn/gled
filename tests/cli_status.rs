@@ -155,7 +155,6 @@ async fn status_lists_local_changes() {
             .contains("line 3")
     );
 
-    // Human output.
     t.gled()
         .args(["status", "--offline"])
         .assert()
@@ -164,7 +163,6 @@ async fn status_lists_local_changes() {
             "  M  mrs/active/1-add-login-page.md",
         ));
 
-    // diff shows field changes and patches.
     let (_, diff) = t.json(&["diff", MR1]);
     let types: Vec<&str> = diff[0]["changes"]
         .as_array()
@@ -179,7 +177,6 @@ async fn status_lists_local_changes() {
         .success()
         .stdout(predicates::str::contains("+# Welcome!"));
 
-    // restore brings back the synced version.
     t.gled()
         .args(["restore", MR1, "wiki/docs/setup.md"])
         .assert()
@@ -230,7 +227,6 @@ async fn non_overlapping_edits_merge_cleanly() {
     );
     assert_eq!(d.new_comments, ["A pending comment"]);
     assert!(d.conflicts.is_none());
-    // Still a local change (relative to the new base), and pulling again keeps it.
     let (_, status) = t.json(&["status", "--offline"]);
     assert_eq!(entries(&status), [("M".to_string(), MR1.to_string())]);
     t.json(&["pull", "--only", "mrs"]);
@@ -279,7 +275,6 @@ async fn overlapping_edits_conflict() {
             .contains("title")
     );
 
-    // Resolving: keep local title, take the remote description, drop the block.
     let resolved = gled::doc::parse(gled::doc::Kind::Mr, &text).unwrap();
     let mut d = resolved.clone();
     d.conflicts = None;
@@ -311,7 +306,6 @@ async fn invalid_files_are_left_alone_by_pull() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_reports_remote_changes() {
     let t = T::new().await;
-    // Remote: MR 1 unchanged (same updated_at as in the DB), MR 2 changed, MR 7 new.
     let mrs: Vec<Value> = serde_json::from_value(common::fixture("merge_requests.json")).unwrap();
     let mut listed: Vec<Value> = mrs
         .iter()

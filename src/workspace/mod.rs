@@ -181,7 +181,7 @@ pub fn create(root: &Path, kind: Kind) -> Result<Workspace> {
     .map_err(io_err(&gitignore))?;
 
     let db = db_path(root);
-    // Create the file with restrictive permissions before SQLite writes anything into it.
+    // The database can hold a token, so it is private before SQLite writes to it (ADR-0003).
     create_private_file(&db).map_err(io_err(&db))?;
     let store = Store::open(&db)?;
     store.meta_set("kind", kind.as_str())?;
@@ -258,7 +258,6 @@ mod tests {
     #[test]
     fn outside_any_workspace() {
         let tmp = tempfile::tempdir().unwrap();
-        // A bare .gled directory without a database is not a workspace.
         fs::create_dir_all(tmp.path().join(".gled")).unwrap();
         assert!(discover(tmp.path()).unwrap().is_none());
     }

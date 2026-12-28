@@ -14,7 +14,7 @@ pub use entities::IndexedProject;
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::{M, MigrationDefinitionError, Migrations};
 
-/// Forward-only migrations, in order. Never edit a released entry; append a new one.
+// Released migrations are never edited: append a new one (ADR-0006).
 const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_core.sql")),
     M::up(include_str!("migrations/0002_entities_index.sql")),

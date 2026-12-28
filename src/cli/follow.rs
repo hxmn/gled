@@ -223,7 +223,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
                     Some(Msg::Events(events)) => {
                         let shown: Vec<_> = events.into_iter().filter(|e| filters.accepts(e)).collect();
                         if !plain::print(&shown, json) {
-                            break; // stdout closed (e.g. `| head`)
+                            break;
                         }
                     }
                     Some(Msg::Status(s)) => {
@@ -252,18 +252,12 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
     })
 }
 
-/// How `follow` shows events.
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Tui,
-    /// The line-per-event stream; `warning` says why the TUI was skipped on a terminal.
-    Plain {
-        warning: Option<String>,
-    },
+    Plain { warning: Option<String> },
 }
 
-/// The TUI needs terminals on both ends and a working key reader. `probe` runs only when the TUI
-/// would otherwise be picked, so `--json` and pipes never touch the tty.
 fn choose_mode(
     json: bool,
     stdin_tty: bool,
@@ -283,7 +277,6 @@ fn choose_mode(
     }
 }
 
-/// Let the engine write pending files; don't hang on a slow GitLab.
 async fn shutdown(cmds: mpsc::Sender<engine::Command>, engine: tokio::task::JoinHandle<()>) {
     let _ = cmds.send(engine::Command::Shutdown).await;
     let abort = engine.abort_handle();
@@ -295,7 +288,6 @@ async fn shutdown(cmds: mpsc::Sender<engine::Command>, engine: tokio::task::Join
     }
 }
 
-/// The group path of a group root.
 fn chain_name(ws: &workspace::Workspace) -> Option<String> {
     ws.store().ok()?.meta_get("group_path").ok()?
 }
@@ -306,7 +298,6 @@ fn default_branch(root: &std::path::Path) -> Option<String> {
     raw.get("default_branch")?.as_str().map(str::to_string)
 }
 
-/// The projects to watch: this project, or the initialized children of a group/instance root.
 fn targets(ws: &workspace::Workspace) -> Result<Vec<Target>> {
     let store = ws.store()?;
     if ws.kind == WsKind::Project {
@@ -368,8 +359,6 @@ mod tests {
 
     #[test]
     fn probing_the_key_reader_does_not_panic() {
-        // Regression (PLAN-0022): without a usable input source, `EventStream::new()` panicked
-        // with "reader source not set". The probe must report it as an error instead.
         let _ = tui::input_available();
     }
 }

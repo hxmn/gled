@@ -121,7 +121,6 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
     }
     let cfg = Config::load(ancestors.as_ref())?;
 
-    // 1. GitLab URL
     let ancestor_target = match &ancestors {
         Some(chain) => chain
             .iter()
@@ -142,7 +141,6 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
         (None, _) => return Err(ExitError::usage("missing --url <gitlab url>").into()),
     };
 
-    // 2. Token
     let (token, inherited) = obtain_token(ctx, &args, &target, ancestors.as_ref(), interactive)?;
     let v = ctx.block_on(verify(&cfg, &target, token.clone()))?;
     eprintln!(
@@ -152,10 +150,8 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
         v.version
     );
 
-    // 3. Storage backend
     let backend = choose_backend(&args, inherited, interactive)?;
 
-    // 4. What to mirror
     let client = session::client(&cfg, &target, token.clone())?;
     let entity = ctx.block_on(choose_entity(&client, &args, interactive, &target))?;
 
@@ -254,7 +250,6 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
     }
 }
 
-/// The closest existing directory at or above `dir` (for discovery before `dir` exists).
 fn nearest_existing(dir: &Path) -> &Path {
     dir.ancestors().find(|d| d.is_dir()).unwrap_or(dir)
 }
@@ -431,7 +426,6 @@ fn not_found_hint(what: &str, e: ApiError) -> anyhow::Error {
     }
 }
 
-/// Search the user's projects; exactly one match (or an interactive pick) is required.
 async fn search_one(
     client: &Client,
     text: &str,
@@ -525,7 +519,6 @@ fn record_verification(
     Ok(())
 }
 
-/// Print the init report, then pull unless `--no-pull` (combining exit codes).
 fn finish(ctx: &Ctx, r: &Report, no_pull: bool, exit: Exit) -> Result<Exit> {
     if no_pull {
         if ctx.out.json {

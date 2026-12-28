@@ -38,7 +38,6 @@ pub enum Change {
         thread: String,
         note: i64,
         author: String,
-        /// The token user wrote it (only own notes can be edited on push).
         own: bool,
         from: String,
         to: String,

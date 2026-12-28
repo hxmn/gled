@@ -309,7 +309,6 @@ pub fn format_size(bytes: u64) -> String {
     format!("{bytes}B")
 }
 
-/// Lexically normalize `.` and `..` components (no filesystem access).
 fn normalize_path(p: &Path) -> std::path::PathBuf {
     use std::path::Component;
     let mut out = std::path::PathBuf::new();

@@ -56,17 +56,23 @@ pub struct Document {
     pub milestone: Option<String>,
     pub assignees: Vec<String>,
     pub discussion_locked: bool,
-    // MR only
+    /// MRs only.
     pub draft: bool,
+    /// MRs only.
     pub target_branch: Option<String>,
     /// Only for new MR files; existing MRs show it in `meta`.
     pub source_branch: Option<String>,
+    /// MRs only.
     pub reviewers: Vec<String>,
+    /// MRs only.
     pub squash: bool,
+    /// MRs only.
     pub remove_source_branch: bool,
-    // issue only
+    /// Issues only.
     pub confidential: bool,
+    /// Issues only.
     pub due_date: Option<String>,
+    /// Issues only.
     pub weight: Option<i64>,
     /// Read-only server data.
     pub meta: Option<Value>,
@@ -127,9 +133,6 @@ pub fn slug(title: &str) -> String {
     let s = out.trim_end_matches('-').to_string();
     if s.is_empty() { "untitled".into() } else { s }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Rendering
 
 fn push_kv(out: &mut String, key: &str, value: String, comment: Option<&str>) {
     out.push_str(key);
@@ -317,10 +320,6 @@ pub fn render(d: &Document) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------------------------
-// Parsing
-
-/// Accept YAML numbers/bools where a string is expected (`milestone: 2.0`).
 fn lenient_opt_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let v = Option::<Value>::deserialize(d)?;
     Ok(match v {
@@ -500,7 +499,6 @@ pub fn parse(kind: Kind, text: &str) -> Result<Document, ParseError> {
     Ok(d)
 }
 
-/// The text segment owner while scanning the body.
 enum Seg {
     Description,
     Decoration,
@@ -554,7 +552,6 @@ fn parse_body(d: &mut Document, body: &str, first_line: usize) -> Result<(), Par
                     .last_mut()
                     .expect("heading follows a thread marker");
                 let rest = t.get(4..).unwrap_or("");
-                // Only resolvable threads carry a checkbox; anything else is header text.
                 let checkbox = |r: &str| {
                     if r.starts_with("[x]") || r.starts_with("[X]") {
                         Some(true)

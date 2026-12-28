@@ -33,7 +33,7 @@ pub async fn run(
     cmds: mpsc::Sender<Command>,
     stop_after: Option<Duration>,
 ) -> anyhow::Result<()> {
-    // stderr would garble the screen: diagnostics go to the debug pane (`d`) instead.
+    // Writing to stderr would garble the screen (ADR-0021).
     crate::logging::capture::start();
     let mut terminal = ratatui::init();
     let mut events = EventStream::new();
@@ -93,7 +93,7 @@ fn effect(e: &Effect) -> Result<(), String> {
             let _ = out.write_all(b"\x07");
         }
         Effect::Copy(text) => {
-            // OSC 52: the terminal puts the text on the clipboard (works over SSH too).
+            // OSC 52 reaches the clipboard over SSH too (ADR-0021).
             let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
         }
         Effect::Open(url) => {

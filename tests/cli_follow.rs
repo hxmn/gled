@@ -13,7 +13,6 @@ fn mount(
     server: &wiremock::MockServer,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + '_>> {
     Box::pin(async move {
-        // The first poll sees the feed without its 3 newest events; they "happen" afterwards.
         let all = fixture("events_all.json");
         let older: Vec<Value> = all.as_array().unwrap()[3..].to_vec();
         Mock::given(method("GET"))
@@ -69,7 +68,6 @@ async fn streams_backlog_then_new_events() {
     for k in ["mr", "issue", "comment", "pipeline", "job", "push"] {
         assert!(kinds.contains(k), "no {k} event in {kinds:?}");
     }
-    // Feed events appear exactly once, oldest first; the 3 late ones come last.
     let feed: Vec<&str> = events
         .iter()
         .filter_map(|e| e["key"].as_str())
@@ -92,13 +90,11 @@ async fn streams_backlog_then_new_events() {
             "{k} should arrive in a later poll, got tail {tail:?}"
         );
     }
-    // Every event carries the documented fields.
     for e in &events {
         for f in ["key", "at", "kind", "state", "project", "summary"] {
             assert!(!e[f].is_null(), "{f} missing in {e}");
         }
     }
-    // Nothing was written.
     let store = gled::workspace::open(dir.path()).unwrap().store().unwrap();
     let n: i64 = store
         .conn()
@@ -188,7 +184,6 @@ fn rejects_bad_flags() {
 async fn group_root_uses_the_instance_feed() {
     let server = mock_gitlab_with(mount).await;
     let (cfg, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    // A group root with one initialized child (fixture project 1) in `web/`.
     let root = gled::workspace::create(dir.path(), gled::workspace::Kind::Group).unwrap();
     let target = gled::session::Target::from_url(&server.uri()).unwrap();
     target.save_to(&root).unwrap();

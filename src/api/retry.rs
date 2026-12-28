@@ -32,7 +32,7 @@ impl RetryPolicy {
     /// Should a response with `status` be retried?
     pub fn retry_status(&self, method: &Method, status: StatusCode) -> bool {
         match status {
-            // The server refused before processing: safe for every method.
+            // A 429 was refused before processing, so any method is safe to retry (ADR-0021).
             StatusCode::TOO_MANY_REQUESTS => true,
             StatusCode::BAD_GATEWAY
             | StatusCode::SERVICE_UNAVAILABLE
@@ -62,7 +62,7 @@ impl RetryPolicy {
             .base_delay
             .saturating_mul(1u32 << attempt.saturating_sub(1).min(16));
         let capped = exp.min(self.max_delay);
-        // Up to +25% jitter so parallel clients do not retry in lockstep.
+        // Jitter keeps parallel clients from retrying in lockstep (ADR-0021).
         let jitter_ms = (capped.as_millis() as u64 / 4).max(1);
         let nanos = now
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -72,7 +72,6 @@ impl RetryPolicy {
     }
 }
 
-/// `Retry-After` (seconds or HTTP date), else `RateLimit-Reset` (unix seconds).
 fn server_delay(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     if let Some(v) = headers.get("retry-after").and_then(|v| v.to_str().ok()) {
         let v = v.trim();
@@ -91,7 +90,6 @@ fn server_delay(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     Some(at.duration_since(now).unwrap_or(Duration::ZERO))
 }
 
-/// Parse an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), the only format servers must send.
 fn httpdate_parse(s: &str) -> Result<SystemTime, ()> {
     let parts: Vec<&str> = s.split_whitespace().collect();
     let [_, day, mon, year, time, "GMT"] = parts.as_slice() else {
@@ -113,7 +111,6 @@ fn httpdate_parse(s: &str) -> Result<SystemTime, ()> {
     let [h, m, sec] = t.as_slice() else {
         return Err(());
     };
-    // Days from civil (Howard Hinnant's algorithm).
     let (y, mth) = if month <= 2 {
         (year - 1, month + 9)
     } else {

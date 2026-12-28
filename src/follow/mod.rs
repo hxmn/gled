@@ -352,7 +352,7 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
             let on = match s(ev, "/note/noteable_type").as_deref() {
                 Some("MergeRequest") => Kind::Mr,
                 Some("Issue") => Kind::Issue,
-                _ => return None, // commits, snippets: not shown
+                _ => return None,
             };
             let iid = i(ev, "/note/noteable_iid")?;
             let body = s(ev, "/note/body").unwrap_or_default();

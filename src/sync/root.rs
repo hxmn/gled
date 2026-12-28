@@ -155,7 +155,6 @@ pub(crate) async fn blobs(ctx: &Ctx) -> Result<GroupReport> {
     )))
 }
 
-/// A full-replace writer for one table.
 type Writer = fn(&rusqlite::Connection, &[Value]) -> crate::store::Result<()>;
 
 /// Options for one child workspace (its own config chain).
@@ -180,7 +179,6 @@ pub async fn pull_root(
     let label = ws.root.display().to_string();
     let mut reports = Vec::new();
 
-    // 1. The root's own data.
     if let Some(gid) = group_id {
         progress(&label, Step::Phase("group"));
         reports.extend(group_data(client, &db, gid, opts).await);
@@ -201,7 +199,6 @@ pub async fn pull_root(
     let (files_group, _) = super::materialize(&db, &ws.root, ws.kind, opts).await;
     reports.push(files_group);
 
-    // 2. Refresh the project index and initialize new projects.
     progress(&label, Step::Phase("projects"));
     let target = Target::from_workspace(ws)
         .map_err(|e| SyncError::Other(e.to_string()))?
@@ -259,7 +256,6 @@ pub async fn pull_root(
         }
     }
 
-    // 3. Pull the children in parallel.
     let children: Vec<PathBuf> = planned
         .children
         .iter()
@@ -347,7 +343,7 @@ async fn group_data(client: &Client, db: &Db, gid: u64, opts: &Options) -> Vec<G
             Err(e) => out.push(GroupReport::failed(name, &e.into())),
         }
     }
-    // Epics are Premium; unavailable on CE (403/404).
+    // Epics are Premium, so GitLab CE answers 403 or 404 (ADR-0004).
     match client.pager(ep::group_epics(gid)).all().await {
         Ok(items) => {
             let n = items.len();

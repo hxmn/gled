@@ -41,7 +41,6 @@ fn set_get_unset_in_workspace() {
         .success()
         .stdout(predicate::str::starts_with("fetch.artifacts = true"));
 
-    // Discovery works from a subdirectory.
     env.gled()
         .arg("-C")
         .arg(ws.join("mrs/active"))
@@ -194,7 +193,6 @@ fn outside_workspace() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("not inside a gled workspace"));
-    // Reading works anywhere (defaults + global).
     env.gled()
         .arg("-C")
         .arg(&dir)

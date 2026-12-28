@@ -14,14 +14,12 @@ use crate::api::Request;
 use crate::api::endpoints::data as ep;
 use crate::store::data::{self, Noteable};
 
-/// Discussion refreshes (or other per-item work) in flight per group.
 const PER_ITEM_CONCURRENCY: usize = 16;
 
 async fn fetch_all(ctx: &Ctx, req: Request) -> Result<Vec<Value>> {
     Ok(ctx.client.pager(req).all().await?)
 }
 
-/// Like [`fetch_all`], reporting the running item count of `group` after every page.
 async fn listing(ctx: &Ctx, group: &str, req: Request) -> Result<Vec<Value>> {
     let mut pager = ctx.client.pager(req);
     let mut out = Vec::new();
@@ -36,7 +34,6 @@ async fn listing(ctx: &Ctx, group: &str, req: Request) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// Like [`fetch_all`], but `None` when the feature is unavailable (403/404).
 async fn fetch_optional(ctx: &Ctx, req: Request) -> Result<Option<Vec<Value>>> {
     match ctx.client.pager(req).all().await {
         Ok(v) => Ok(Some(v)),
@@ -48,8 +45,6 @@ async fn fetch_optional(ctx: &Ctx, req: Request) -> Result<Option<Vec<Value>>> {
     }
 }
 
-/// Run `f` for every item with bounded concurrency, calling `tick(done, total)` as items finish;
-/// returns the number of failures and the first error message.
 async fn for_each_concurrent<T, F, Fut>(
     items: Vec<T>,
     f: F,
@@ -119,7 +114,7 @@ async fn comment_targets(ctx: &Ctx) -> CommentTargets {
     let db = ctx.db.clone();
     let wm = db
         .run(|s| {
-            // The earlier of the two, so both groups see all relevant events.
+            // The earlier watermark covers the events of both groups (ADR-0015).
             Ok(super::earlier(
                 s.watermark("merge_requests")?,
                 s.watermark("issues")?,
@@ -356,7 +351,6 @@ async fn wiki(ctx: &Ctx) -> Result<GroupReport> {
     Ok(GroupReport::ok("wiki", n))
 }
 
-/// MRs or issues: incremental listing, then discussions (+ approvals, events) of affected items.
 async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Result<GroupReport> {
     let (group, resource, table) = match kind {
         Noteable::MergeRequest => ("mrs", "merge_requests", "merge_requests"),
@@ -381,7 +375,7 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
     let new_wm = later(wm.clone(), max_updated(&listed));
     let n_listed = listed.len();
 
-    // Upsert in chunks so a huge first sync does not hold one giant transaction.
+    // Chunks keep a huge first sync out of one giant transaction (ADR-0021).
     let mut changed: BTreeSet<(i64, i64)> = BTreeSet::new();
     let mut listed_iids = Vec::with_capacity(listed.len());
     for chunk in listed.chunks(200) {
@@ -410,7 +404,6 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
 
     let mut deleted = 0;
     if since.is_none() {
-        // The listing was complete: anything else is gone.
         let present = listed_iids.clone();
         deleted = ctx
             .db
@@ -418,7 +411,7 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
             .await?;
     }
 
-    // Targets: changed + open + commented (ADR-0015).
+    // Changed, open and commented items need their discussions refreshed (ADR-0015).
     let all = ctx.db.run(move |s| Ok(s.all_iids(kind)?)).await?;
     let open: BTreeSet<i64> = ctx
         .db

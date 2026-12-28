@@ -203,9 +203,6 @@ fn draft_prefix_and_slug() {
     assert!(slug(&"a".repeat(200)).len() <= 50);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Property tests: parse(render(doc)) == doc
-
 fn line() -> impl Strategy<Value = String> {
     prop_oneof![
         "[a-zA-Z0-9 .,:;!?#*_`()\\[\\]{}'\"/@~^&%$+=<>|-]{0,40}",

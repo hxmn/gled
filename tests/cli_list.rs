@@ -14,11 +14,8 @@ struct T {
 }
 
 impl T {
-    /// A group root `g/` with the fixture project pulled into `g/web`.
     async fn new() -> Self {
         let server = MockServer::start().await;
-        // `GET /projects/1/jobs` (for --remote): every job of the captured pipelines.
-        // Pipeline 7's build job gets artifacts (the captured jobs have none), for pull and --remote.
         let mut p7 = common::fixture("pipeline_7_jobs.json");
         for j in p7.as_array_mut().unwrap() {
             if j["name"] == "build" {
@@ -160,7 +157,6 @@ async fn every_resource_lists() {
         assert!(!text.trim().is_empty(), "{r}");
         t.json(&["list", r, "--all"]);
     }
-    // Aliases for the command and the resources.
     let a = t.json(&["ls", "mr", "--state", "all"]);
     let b = t.json(&["list", "merge-requests", "--state", "all"]);
     assert_eq!(a, b);
@@ -170,7 +166,6 @@ async fn every_resource_lists() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn filters_sorting_and_columns() {
     let t = T::new().await;
-    // Defaults: open MRs, newest update first.
     let open = t.json(&["ls", "mrs"]);
     assert!(open.iter().all(|m| m["state"] == "opened") && open.len() == 2);
     let all = t.json(&["ls", "mrs", "--state", "all", "--sort", "iid"]);
@@ -190,7 +185,6 @@ async fn filters_sorting_and_columns() {
     let merged = t.json(&["ls", "mrs", "--state", "merged"]);
     assert_eq!(col(&merged, "iid"), [Value::from(4)]);
 
-    // Jobs: status, name, ref and --where.
     let jobs = t.json(&["ls", "jobs", "--all"]);
     assert!(!jobs.is_empty());
     let failed = t.json(&["ls", "jobs", "--all", "--status", "failed"]);
@@ -219,13 +213,11 @@ async fn filters_sorting_and_columns() {
     ]);
     assert!(wh.iter().all(|j| j["status"] != "success"));
 
-    // Artifacts: logs excluded, sizes filterable.
     let arts = t.json(&["ls", "artifacts", "--larger-than", "1KiB"]);
     assert_eq!(col(&arts, "filename"), [Value::from("artifacts.zip")]);
     let (_, text, _) = t.out("g/web", &["ls", "artifacts"]);
     assert!(text.contains("2.0 KiB"), "{text}");
 
-    // Packages by size.
     let big = t.json(&[
         "ls",
         "packages",
@@ -237,7 +229,6 @@ async fn filters_sorting_and_columns() {
     let sizes: Vec<i64> = big.iter().map(|p| p["size"].as_i64().unwrap()).collect();
     assert!(sizes.windows(2).all(|w| w[0] >= w[1]));
 
-    // --columns limits JSON too; `+col` extends the text defaults.
     let narrow = t.json(&["ls", "pipelines", "--columns", "id,status"]);
     assert_eq!(narrow[0].as_object().unwrap().len(), 2);
     let (_, text, _) = t.out("g/web", &["ls", "pipelines", "--columns", "+web_url"]);
@@ -248,7 +239,6 @@ async fn filters_sorting_and_columns() {
     );
     assert!(csv.starts_with("name\n"), "{csv}");
 
-    // Limit footer on stderr.
     let (_, _, err) = t.out("g/web", &["ls", "jobs", "--limit", "1"]);
     assert!(err.contains("1 of "), "{err}");
 }
@@ -319,7 +309,6 @@ async fn shortcuts_keep_their_shape() {
     ] {
         assert!(pl[0].get(f).is_some(), "pipeline list lost {f}");
     }
-    // Shortcuts gained the new flags.
     let n = t.json(&[
         "mr", "list", "--state", "all", "--sort", "iid:desc", "--limit", "1",
     ]);
@@ -337,7 +326,6 @@ async fn group_roots_aggregate() {
         text.lines().next().unwrap().starts_with("PROJECT"),
         "{text}"
     );
-    // `mr list` works in roots now too.
     assert_eq!(t.json_in("g", &["mr", "list", "--state", "all"]).len(), 4);
     let projects = t.json_in("g", &["ls", "projects"]);
     assert_eq!(col(&projects, "path"), [Value::from("gled-e2e/web")]);
@@ -396,7 +384,6 @@ async fn remote_matches_local_and_writes_nothing() {
         assert!(!local.is_empty(), "{args:?}");
         assert_eq!(key(remote, cols), key(local, cols), "{args:?}");
     }
-    // Remote in a root: per child project, with the project column.
     let rows = t.json_in("g", &["ls", "pipelines", "--remote", "--limit", "1"]);
     assert_eq!(rows[0]["project"], "gled-e2e/web");
 
@@ -412,7 +399,6 @@ async fn remote_matches_local_and_writes_nothing() {
         "--remote must not write the DB"
     );
 
-    // The cap warns.
     let (code, _, err) = t.out("g/web", &["ls", "jobs", "--remote", "--remote-max", "1"]);
     assert_eq!(code, Some(0));
     assert!(err.contains("only the newest 1 jobs were fetched"), "{err}");

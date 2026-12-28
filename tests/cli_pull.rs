@@ -114,7 +114,6 @@ async fn full_pull_stores_everything() {
     assert_eq!(s.count("mr_approvals").unwrap(), len("merge_requests.json"));
     assert!(s.count("mr_labels").unwrap() >= 3);
 
-    // Variables: keys and flags only.
     let (n, with_value, raw_has_secret): (i64, i64, bool) = s
         .conn()
         .query_row(
@@ -125,7 +124,6 @@ async fn full_pull_stores_everything() {
         .unwrap();
     assert_eq!((n, with_value, raw_has_secret), (2, 0, false));
 
-    // Draft flag and system notes made it into columns.
     let drafts: i64 = s
         .conn()
         .query_row(
@@ -178,7 +176,6 @@ async fn second_pull_is_incremental() {
                 .any(|(k, v)| k == "action" && v == "commented")
     });
     assert!(events, "second pull must read comment events (ADR-0015)");
-    // Open MR 1 is refreshed every pull; merged MR 4 has neither changes nor comment events.
     assert_eq!(
         t.count_requests("/api/v4/projects/1/merge_requests/1/discussions")
             .await,
@@ -245,7 +242,6 @@ async fn failing_group_is_partial_and_keeps_watermark() {
             .contains("discussion refreshes failed")
     );
     assert!(group(&report, "issues")["error"].is_null());
-    // MRs were stored, but the watermark did not advance, so the next pull retries everything.
     let s = t.store();
     assert_eq!(s.count("merge_requests").unwrap(), 4);
     assert_eq!(s.watermark("merge_requests").unwrap(), None);
@@ -302,7 +298,6 @@ async fn opt_in_variable_values_and_package_downloads() {
     found.sort();
     assert_eq!(found, ["tool-binary-contents", "tool-binary-contents-v2"]);
 
-    // Already downloaded files are not fetched again.
     t.gled()
         .env("GLED_FETCH_PACKAGES", "true")
         .args(["pull", "--only", "packages"])
@@ -324,7 +319,6 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-// PLAN-0020: the event stream that drives the `gled pull` progress line.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pull_reports_progress_events() {
     use std::sync::{Arc, Mutex};
@@ -363,7 +357,6 @@ async fn pull_reports_progress_events() {
         "{events:?}"
     );
     let steps: Vec<&str> = events.iter().map(|(_, s)| s.as_str()).collect();
-    // Every group that started also finished, exactly once, and the pull ends with ProjectDone.
     let started: Vec<&str> = steps
         .iter()
         .filter(|s| s.starts_with("Start("))
@@ -387,7 +380,6 @@ async fn pull_reports_progress_events() {
         assert!(started.iter().any(|s| s.contains(g)), "{g}: {steps:?}");
     }
     assert_eq!(steps.last(), Some(&"ProjectDone"), "{steps:?}");
-    // MRs are listed page by page and their discussions counted up to the total.
     assert!(
         steps
             .iter()

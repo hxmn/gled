@@ -44,7 +44,7 @@ impl T {
                     "success",
                     "2026-01-03T00:00:00Z",
                     3000
-                ), // latest success on main: kept
+                ),
                 job(
                     102,
                     "build",
@@ -122,7 +122,6 @@ async fn artifacts_preview_confirm_delete() {
         "trace excluded"
     );
 
-    // Human preview.
     t.gled()
         .args(["remove", "artifacts", "--older-than", "7d", "--dry-run"])
         .assert()
@@ -130,12 +129,10 @@ async fn artifacts_preview_confirm_delete() {
         .stdout(predicates::str::contains("2 job artifact(s), 2.9 KiB"))
         .stdout(predicates::str::contains("kept: 1 job(s)"));
 
-    // No TTY, no --yes: refused.
     let (code, _) = t.json(&["remove", "artifacts", "--older-than", "7d"]);
     assert_eq!(code, Some(3));
     assert!(t.deletes().await.is_empty());
 
-    // A locked artifact (403) is skipped, not a failure.
     Mock::given(method("DELETE"))
         .and(path("/api/v4/projects/1/jobs/101/artifacts"))
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({"message": "403 Forbidden"})))
@@ -157,7 +154,6 @@ async fn artifacts_preview_confirm_delete() {
     assert_eq!(v[0]["result"]["freed"], 2000);
     assert_eq!(v[0]["result"]["skipped"].as_array().unwrap().len(), 1);
 
-    // Include the latest pipeline per ref; filter by ref.
     let (_, v) = t.json(&[
         "remove",
         "artifacts",
@@ -228,8 +224,6 @@ async fn packages_keep_latest_and_delete() {
             .is_empty()
     );
 }
-
-// Progress callbacks (PLAN-0017): the CLI drives its bars from these.
 
 fn selection(ids: &[i64]) -> gled::remove::PackageSelection {
     gled::remove::PackageSelection {
@@ -336,7 +330,6 @@ async fn package_sizes_reports_each_package() {
     assert_eq!(seen.load(Ordering::Relaxed), 2);
 }
 
-// PLAN-0018: sizes known from the last pull are not fetched again.
 #[tokio::test]
 async fn package_sizes_uses_known_sizes_without_requests() {
     let server = MockServer::start().await;
@@ -392,8 +385,6 @@ async fn packages_preview_uses_sizes_from_last_pull() {
     assert_eq!(files_requests().await, before, "no package_files requests");
 }
 
-// ADR-0018: `--all` also lists the statuses GitLab hides by default, plus versionless packages;
-// `--ref` filters by the building pipeline's ref.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
     use wiremock::matchers::query_param;
@@ -425,7 +416,6 @@ async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
             .collect::<Vec<_>>()
     };
 
-    // Default: one listing, no status filter, hidden package not seen.
     let before = package_queries().await.len();
     let (_, v) = t.json(&["remove", "packages", "--older-than", "1s", "--dry-run"]);
     let ids: Vec<i64> = v[0]["packages"]["candidates"]
@@ -439,7 +429,6 @@ async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
     assert_eq!(q.len() - before, 1);
     assert!(!q.last().unwrap().contains("status="), "{q:?}");
 
-    // --all: default + hidden + processing + pending_destruction, all with versionless.
     let before = package_queries().await.len();
     let (code, v) = t.json(&[
         "remove",
@@ -472,7 +461,6 @@ async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
     assert_eq!(hidden["size"], 7);
     assert_eq!(c.len(), 2, "merged without duplicates: {v:#}");
 
-    // --ref narrows to the feature branch; the preview names the refs.
     let out = t
         .gled()
         .args([
@@ -497,8 +485,6 @@ async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
     assert!(text.contains("Total: 1 package version(s)"), "{text}");
 }
 
-// ADR-0019: one package's error never aborts sizing. 404 = already gone (dropped from the
-// candidates), anything else = size unknown (kept as a candidate).
 #[tokio::test]
 async fn package_sizes_survives_missing_and_failing_packages() {
     let server = MockServer::start().await;
@@ -552,9 +538,6 @@ async fn package_sizes_survives_missing_and_failing_packages() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 }
 
-// Owner's report against 0.18.0: with --all, pending_destruction packages that GitLab purges
-// (package_files -> 404) aborted the whole run. Now: pending ones are reported, a vanished
-// candidate is "already gone", a 404 on DELETE is "already gone", and the rest is deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_all_survives_packages_being_purged() {
     use wiremock::matchers::query_param;
@@ -567,7 +550,6 @@ async fn packages_all_survives_packages_being_purged() {
         .and(path("/api/v4/projects/1/packages"))
         .and(query_param("status", "pending_destruction"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            // Newer than everything: must not use up the --keep-latest slot.
             json!({"id": 11706, "name": "tool", "package_type": "generic", "version": "9.9.9",
                    "status": "pending_destruction", "created_at": "2026-11-01T00:00:00Z"}),
         ])))
@@ -578,8 +560,8 @@ async fn packages_all_survives_packages_being_purged() {
         .and(path("/api/v4/projects/1/packages"))
         .and(query_param("status", "hidden"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            pkg(11704, "0.1.0", "hidden"), // vanishes: files 404
-            pkg(11705, "0.2.0", "hidden"), // files ok, DELETE 404
+            pkg(11704, "0.1.0", "hidden"),
+            pkg(11705, "0.2.0", "hidden"),
         ])))
         .with_priority(1)
         .mount(&t.server)
@@ -628,7 +610,6 @@ async fn packages_all_survives_packages_being_purged() {
     );
     assert!(text.contains("11704 tool 0.1.0 (hidden)"), "{text}");
     assert!(text.contains("kept: 1 newest version(s)"), "{text}");
-    // 1.1.0 (the newest real version) is kept; 1.0.0 and 0.2.0 are candidates.
     assert!(text.contains("Total: 2 package version(s)"), "{text}");
     assert!(
         !text.contains("generic/tool 1.1.0"),
@@ -651,7 +632,6 @@ async fn packages_all_survives_packages_being_purged() {
     );
 }
 
-// ADR-0019: a size that cannot be read (not 404) keeps the run going but exits 4.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_unknown_size_is_a_partial_failure() {
     let t = T::new().await;
@@ -661,7 +641,6 @@ async fn packages_unknown_size_is_a_partial_failure() {
         .with_priority(1)
         .mount(&t.server)
         .await;
-    // Local sizes from the last pull would hide the error; forget them.
     let store = gled::store::Store::open(&t.tmp.path().join("web/.gled/gled.db")).unwrap();
     store
         .conn()

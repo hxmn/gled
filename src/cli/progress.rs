@@ -18,7 +18,7 @@ pub fn spinner(ctx: &Ctx, template: &str, msg: &str) -> Option<ProgressBar> {
     if !enabled(ctx) {
         return None;
     }
-    // Cleared on drop too, so an early `?` return leaves no stale line above the error.
+    // Clearing on drop leaves no stale line above an error (ADR-0021).
     let pb = ProgressBar::new_spinner().with_finish(ProgressFinish::AndClear);
     pb.set_style(style(template));
     pb.set_message(msg.to_string());
@@ -45,8 +45,7 @@ pub fn bar_style(template: &str) -> ProgressStyle {
 
 /// The style for a template, falling back to the default spinner on a bad template.
 pub fn style(template: &str) -> ProgressStyle {
-    // Templates are string literals in this crate; a bad one is a programming error caught by
-    // the `templates_are_valid` test, so fall back to the default style rather than panic.
+    // Templates are tested literals, so a bad one falls back instead of panicking (ADR-0021).
     ProgressStyle::with_template(template).unwrap_or_else(|_| ProgressStyle::default_spinner())
 }
 

@@ -206,7 +206,6 @@ pub struct RateLimitInfo {
 struct Inner {
     requests: AtomicU64,
     rate_limit: std::sync::Mutex<Option<RateLimitInfo>>,
-    /// Adaptive throttling: no request starts before this instant (shared by clones).
     not_before: std::sync::Mutex<Option<Instant>>,
     http: reqwest::Client,
     base: Url,
@@ -306,7 +305,7 @@ impl Client {
                     message: e.to_string(),
                 })?,
             Target::Url(u) => {
-                // Never send the token to another origin (e.g. a forged Link header).
+                // A forged Link header must not send the token to another origin (ADR-0014).
                 if u.origin() != self.inner.api.origin() {
                     return Err(ApiError::BadUrl {
                         url: u.to_string(),
@@ -325,9 +324,6 @@ impl Client {
         Ok(url)
     }
 
-    /// Slow down when GitLab reports a nearly exhausted rate-limit budget: under 10% left, wait
-    /// `(reset - now) / remaining` (max 10 s) before the next request; at 0, wait for the reset
-    /// (max 60 s).
     fn note_rate_limit(&self, headers: &HeaderMap) {
         let get = |k: &str| -> Option<u64> { headers.get(k)?.to_str().ok()?.trim().parse().ok() };
         let (Some(remaining), Some(limit)) = (get("ratelimit-remaining"), get("ratelimit-limit"))
@@ -381,7 +377,6 @@ impl Client {
         }
     }
 
-    /// A request slot; waits longer than 100 ms are logged (they mean the slots are busy).
     async fn permit(&self, method: &Method, url: &Url) -> tokio::sync::SemaphorePermit<'_> {
         let asked = Instant::now();
         let permit = self
@@ -484,8 +479,7 @@ impl Client {
                         .trim_start()
                         .starts_with('<')
                     {
-                        // The GitLab API always answers JSON; HTML means a proxy, a login page
-                        // or a non-GitLab server.
+                        // HTML comes from a proxy, a login page or another server (ADR-0021).
                         return Err(ApiError::Decode {
                             method: method.to_string(),
                             url: url.to_string(),

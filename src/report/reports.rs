@@ -16,7 +16,6 @@ pub struct Opts {
     pub git_ref: Option<String>,
 }
 
-/// Counts and timings of pipelines or jobs in one bucket.
 #[derive(Default)]
 struct Agg {
     runs: i64,
@@ -373,14 +372,11 @@ mod tests {
             ],
         )
         .unwrap();
-        // MR 1: created Mon 00:00, first review by bob +2h, merged +10h.
         data::upsert_mr(c, &json!({"id": 11, "iid": 1, "title": "a", "state": "merged", "author": {"id": 1},
             "created_at": "2026-03-02T00:00:00Z", "merged_at": "2026-03-02T10:00:00Z", "updated_at": "2026-03-02T10:00:00Z",
             "reviewers": [{"id": 2}]})).unwrap();
-        // MR 2: merged +30h, no review.
         data::upsert_mr(c, &json!({"id": 12, "iid": 2, "title": "b", "state": "merged", "author": {"id": 1},
             "created_at": "2026-03-03T00:00:00Z", "merged_at": "2026-03-04T06:00:00Z", "updated_at": "2026-03-04T06:00:00Z"})).unwrap();
-        // MR 3: open, reviewer bob.
         data::upsert_mr(c, &json!({"id": 13, "iid": 3, "title": "c", "state": "opened", "author": {"id": 1},
             "created_at": "2026-03-05T00:00:00Z", "updated_at": "2026-03-05T00:00:00Z", "reviewers": [{"id": 2}]})).unwrap();
         data::replace_discussions(c, data::Noteable::MergeRequest, 1, &[json!({"id": "d1", "notes": [
@@ -392,7 +388,7 @@ mod tests {
         assert_eq!(t[0].rows.len(), 1, "{:?}", t[0]);
         let w = &t[0].rows[0];
         assert_eq!(w[1], json!(2));
-        assert_eq!(w[2], json!(20.0)); // median of 10 and 30
+        assert_eq!(w[2], json!(20.0));
         assert_eq!(w[3], json!(30.0));
         assert_eq!(w[4], json!(2.0));
         assert_eq!(t[1].rows.len(), 1);

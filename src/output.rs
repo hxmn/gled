@@ -102,7 +102,6 @@ pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     out
 }
 
-/// Treat a closed stdout (e.g. `gled ... | head`) as success.
 fn ignore_broken_pipe(res: io::Result<()>) -> io::Result<()> {
     match res {
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),

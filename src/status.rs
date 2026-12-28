@@ -294,7 +294,6 @@ impl Known {
     }
 }
 
-/// Items in the first page (100) of `req` that the database does not know in this version.
 async fn count_new(
     client: &Client,
     req: Request,
@@ -361,7 +360,7 @@ pub async fn remote_status(
         st.pipelines = n;
         st.capped |= c;
     }
-    // Comments do not bump updated_at (ADR-0015): count comment events for notes not in the DB.
+    // Comments do not bump `updated_at`, so new ones are counted from events (ADR-0015).
     let earliest = crate::sync::earlier(wm_mrs.clone(), wm_issues.clone());
     if let Some(w) = earliest
         && let Some(day) = crate::sync::day_before(&w)

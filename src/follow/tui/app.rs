@@ -183,7 +183,6 @@ impl Tab {
         }
     }
 
-    /// Recompute visible rows, keeping the cursor on (or after) the same line.
     fn refresh(&mut self) {
         let line = self.rows.get(self.cursor).copied();
         self.rows = self.log.visible(&self.folded);
@@ -208,7 +207,6 @@ impl Tab {
         self.follow = true;
     }
 
-    /// Fold/unfold the section under the cursor (a body line folds its section).
     fn toggle(&mut self) {
         let Some(&line) = self.rows.get(self.cursor) else {
             return;
@@ -234,7 +232,6 @@ impl Tab {
         self.refresh();
     }
 
-    /// Move to the next/previous line containing `q`, unfolding its sections.
     fn find(&mut self, q: &str, forward: bool) -> bool {
         let n = self.log.lines.len();
         if q.is_empty() || n == 0 {
@@ -514,7 +511,7 @@ impl App {
             if visible && !self.live {
                 self.unseen += 1;
             }
-            // Rows stay in time order: an event that arrives late goes to its place.
+            // A late event goes to its place in time, not to the top (ADR-0021).
             let at = e.at.parse::<jiff::Timestamp>().ok();
             let pos = match at {
                 Some(at) => self.rows.partition_point(|r| {
@@ -531,7 +528,6 @@ impl App {
         }
     }
 
-    /// Keep the selection on the same event while the stream changes.
     fn sync(&mut self) {
         let view = self.view_keys();
         if self.live || view.is_empty() {
@@ -856,7 +852,6 @@ impl App {
         if let Some(i) = self.tabs.iter().position(|t| t.job_id == job_id) {
             self.tab = i;
             let t = &mut self.tabs[i];
-            // The watcher gave up: opening the job again restarts it.
             if t.error.as_ref().is_some_and(|(_, retrying)| !retrying) {
                 t.error = None;
                 tracing::debug!("job {job_id}: log requested again");
@@ -902,7 +897,6 @@ impl App {
         });
     }
 
-    /// `r` (retry) / `x` (cancel) on the selected job or pipeline.
     fn ci_action(&mut self, retry: bool) {
         let Some(e) = self.selected().cloned() else {
             return;
@@ -940,7 +934,6 @@ impl App {
         );
     }
 
-    /// The MR/issue a row is about: `(project, kind, iid)`.
     fn item(&self) -> Option<(u64, Kind, i64, String)> {
         let e = self.selected()?;
         let kind = match e.kind {
@@ -1275,7 +1268,6 @@ impl App {
         self.popup = keep;
     }
 
-    /// The stored API object of an MR/issue, from its workspace DB.
     fn item_raw(&self, pid: u64, kind: Kind, iid: i64) -> Option<Value> {
         let root = self.setup.roots.get(&pid)?;
         let store = crate::store::Store::open(&root.join(".gled/gled.db")).ok()?;
@@ -1295,7 +1287,6 @@ impl App {
         serde_json::from_str(&raw).ok()
     }
 
-    /// Recent comments of an MR/issue: `author: text`.
     fn recent_notes(&self, pid: u64, kind: Kind, iid: i64) -> Vec<String> {
         let Some(root) = self.setup.roots.get(&pid) else {
             return Vec::new();

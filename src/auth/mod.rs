@@ -238,7 +238,6 @@ mod tests {
     use super::*;
     use crate::workspace::{self, Kind};
 
-    /// The hosts file lives under GLED_CONFIG_DIR; tests that touch it run serially via this lock.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn no_env(_: &str) -> Option<String> {
@@ -258,7 +257,6 @@ mod tests {
 
         assert!(resolve(Some(&chain), host, no_env).unwrap().is_none());
 
-        // hosts file is the last resort
         save(
             None,
             host,
@@ -271,7 +269,6 @@ mod tests {
         assert_eq!(c.token.expose(), "h");
         assert!(matches!(c.source, CredSource::HostsFile { .. }));
 
-        // group db token, child inherits
         save(
             Some(&group),
             host,
@@ -297,7 +294,6 @@ mod tests {
             }
         );
 
-        // project db token wins over the ancestor
         save(
             Some(&proj),
             host,
@@ -315,7 +311,6 @@ mod tests {
             "p"
         );
 
-        // env wins over everything; GLED_TOKEN over GITLAB_TOKEN
         let env = |k: &str| match k {
             "GLED_TOKEN" => Some("e1".to_string()),
             "GITLAB_TOKEN" => Some("e2".to_string()),
@@ -339,7 +334,6 @@ mod tests {
             "e2"
         );
 
-        // logout of the project falls back to the group
         assert!(forget(Some(&proj), host).unwrap().is_some());
         assert_eq!(
             resolve(Some(&chain), host, no_env)
@@ -350,7 +344,6 @@ mod tests {
             "g"
         );
 
-        // db backend without a workspace is refused
         assert!(
             save(
                 None,
@@ -361,6 +354,7 @@ mod tests {
             )
             .is_err()
         );
+        // SAFETY: tests touching the environment hold ENV_LOCK.
         unsafe { std::env::remove_var("GLED_CONFIG_DIR") };
     }
 }

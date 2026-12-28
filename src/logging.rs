@@ -88,7 +88,7 @@ pub mod capture {
     }
 
     fn buf() -> std::sync::MutexGuard<'static, VecDeque<String>> {
-        // A panic while holding the lock leaves plain strings behind; keep using them.
+        // A poisoned lock still holds valid lines, so keep using it (ADR-0021).
         BUF.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -191,7 +191,6 @@ pub mod capture {
 
         #[test]
         fn buffer_is_bounded_and_drained() {
-            // The buffer is global: this is the only test that touches it.
             take();
             for i in 0..CAPACITY + 5 {
                 push(format!("line {i}"));

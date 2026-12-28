@@ -54,11 +54,9 @@ pub fn hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-/// One file gled wants to exist.
 struct Desired {
     kind: &'static str,
     key: String,
-    /// Directory for new files (`mrs/active`) or full path for fixed files (`labels.yaml`).
     place: Place,
     text: String,
     base: String,
@@ -66,11 +64,7 @@ struct Desired {
 }
 
 enum Place {
-    /// Keep the filename once chosen; `dir` changes with state; `name` is used for new files.
-    Dir {
-        dir: &'static str,
-        name: String,
-    },
+    Dir { dir: &'static str, name: String },
     Fixed(PathBuf),
 }
 
@@ -215,7 +209,6 @@ pub fn backup(root: &Path, rel: &str, text: &str) -> Result<PathBuf> {
     Ok(dest)
 }
 
-/// Three-way merge a locally edited file with the new remote version (ADR-0008).
 #[allow(clippy::too_many_arguments)]
 fn merge_into(
     root: &Path,
@@ -283,8 +276,7 @@ fn merge_into(
     if new_path != row.path {
         remove_file(root, &root.join(&row.path))?;
     }
-    // Keep the hash of the *remote* render, so the file still counts as locally modified and
-    // the next pull merges again instead of overwriting the pending edits.
+    // With the remote hash the file stays modified, so the next pull merges again (ADR-0008).
     store.doc_put(&DocRow {
         path: new_path.clone(),
         kind: d.kind.to_string(),
@@ -317,7 +309,6 @@ pub fn remove_file(root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// State of a tracked file relative to its index row.
 enum FileState {
     Missing,
     Unmodified,
@@ -350,7 +341,6 @@ pub fn materialize(
         keep.insert((d.kind.to_string(), d.key.clone()));
         apply(root, store, d, &mut report)?;
     }
-    // Items gone from the database (deleted on the server).
     for row in store.doc_all()? {
         if keep.contains(&(row.kind.clone(), row.key.clone())) || !managed(&row.kind, ws_kind) {
             continue;
@@ -425,14 +415,12 @@ fn apply(root: &Path, store: &Store, d: Desired, report: &mut FilesReport) -> Re
             match file_state(root, &row)? {
                 FileState::Modified(current) => {
                     if current == d.text {
-                        // Local edits happen to match the server now.
                         store.doc_put(&DocRow {
                             path: row.path.clone(),
                             ..row_for(&target)
                         })?;
                         report.unchanged += 1;
                     } else if row.base == d.base && rel_str(&target) == row.path {
-                        // Nothing changed on the server; the local edits are pending a push.
                         report.unchanged += 1;
                     } else {
                         merge_into(root, store, &row, &current, &d, &target, &new_hash, report)?;

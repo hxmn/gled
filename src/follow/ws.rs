@@ -20,11 +20,9 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use super::engine::Command;
 use crate::secret::Secret;
 
-/// Subscriptions per connection: two per project.
 const MAX_PROJECTS: usize = 25;
-/// At most one wake-up per this period.
 const DEBOUNCE: Duration = Duration::from_secs(2);
-/// GitLab pings every 3 s; silence this long means the connection is dead.
+// GitLab pings every 3 s, so this much silence means a dead connection (ADR-0021).
 const IDLE: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -263,7 +261,6 @@ async fn session(
     }
 }
 
-/// `tls.insecure`: accept any certificate (the REST client warns about it already).
 #[derive(Debug)]
 struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
 
