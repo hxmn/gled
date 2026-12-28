@@ -39,7 +39,7 @@ impl Tally {
 
     fn rate(&self, of_success: bool) -> Option<f64> {
         let done = self.ok + self.bad;
-        (done > 0).then(|| if of_success { self.ok } else { self.bad } as f64 / done as f64)
+        (done > 0).then_some(if of_success { self.ok } else { self.bad } as f64 / done as f64)
     }
 }
 
