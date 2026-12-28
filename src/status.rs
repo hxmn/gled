@@ -1,4 +1,4 @@
-//! Local and remote status of a project workspace (plan 0008).
+//! Local and remote status of a project workspace (PLAN-0008).
 
 use std::fs;
 use std::path::{Path, PathBuf};

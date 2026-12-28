@@ -1,7 +1,7 @@
-# Plan 0010: M8 — Remove stale artifacts and packages
+# PLAN-0010: M8 — Remove stale artifacts and packages
 
 - Status: Done
-- Milestone: M8 (plan 0001)
+- Milestone: M8 (PLAN-0001)
 - Target version: 0.9.0
 - Related ADRs: ADR-0009
 

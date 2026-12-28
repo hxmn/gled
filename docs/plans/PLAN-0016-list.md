@@ -1,4 +1,4 @@
-# Plan 0016: `gled list` / `gled ls`
+# PLAN-0016: `gled list` / `gled ls`
 
 - Status: Done (0.16.0, 2026-10-22)
 - Milestone: ad hoc (feature)

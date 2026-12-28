@@ -1,4 +1,4 @@
-//! `gled push`: plan, confirm, and send local edits to GitLab (ADR-0009, plan 0009).
+//! `gled push`: plan, confirm, and send local edits to GitLab (ADR-0009, PLAN-0009).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

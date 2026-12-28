@@ -1,4 +1,4 @@
-//! `gled follow`: live activity of the workspace's project, group or instance (plan 0015).
+//! `gled follow`: live activity of the workspace's project, group or instance (PLAN-0015).
 
 use std::io::IsTerminal;
 use std::sync::Arc;
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn probing_the_key_reader_does_not_panic() {
-        // Regression (plan 0022): without a usable input source, `EventStream::new()` panicked
+        // Regression (PLAN-0022): without a usable input source, `EventStream::new()` panicked
         // with "reader source not set". The probe must report it as an error instead.
         let _ = tui::input_available();
     }

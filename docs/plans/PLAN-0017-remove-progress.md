@@ -1,4 +1,4 @@
-# Plan 0017: progress output for `gled remove`
+# PLAN-0017: progress output for `gled remove`
 
 - Status: Done (0.17.0, 2026-11-30)
 - Milestone: ad hoc (feature)

@@ -1,7 +1,7 @@
-# Plan 0011: M9 — Analysis: `gled sql` and reports
+# PLAN-0011: M9 — Analysis: `gled sql` and reports
 
 - Status: Done
-- Milestone: M9 (plan 0001)
+- Milestone: M9 (PLAN-0001)
 - Target version: 0.10.0
 - Related ADRs: ADR-0006
 

@@ -1,7 +1,7 @@
-# Plan 0009: M7 — Push
+# PLAN-0009: M7 — Push
 
 - Status: Done
-- Milestone: M7 (plan 0001)
+- Milestone: M7 (PLAN-0001)
 - Target version: 0.8.0
 - Related ADRs: ADR-0007, ADR-0008, ADR-0009, ADR-0015
 

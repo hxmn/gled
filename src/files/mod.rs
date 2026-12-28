@@ -1,4 +1,4 @@
-//! Materializing documents from the database into workspace files (plan 0007, ADR-0008).
+//! Materializing documents from the database into workspace files (PLAN-0007, ADR-0008).
 //!
 //! Files with local edits are never overwritten: their index hash no longer matches. The
 //! three-way merge for those arrives with M6; until then they are reported.

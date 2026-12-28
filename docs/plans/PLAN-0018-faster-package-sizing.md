@@ -1,4 +1,4 @@
-# Plan 0018: faster package sizing in `gled remove packages`
+# PLAN-0018: faster package sizing in `gled remove packages`
 
 - Status: Done (0.17.1, 2026-11-30)
 - Milestone: ad hoc (performance fix)

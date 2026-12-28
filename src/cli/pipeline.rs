@@ -1,4 +1,4 @@
-//! `gled pipeline list|view` (local) (plan 0012; `list` is `gled list pipelines`, plan 0016).
+//! `gled pipeline list|view` (local) (PLAN-0012; `list` is `gled list pipelines`, PLAN-0016).
 
 use anyhow::Result;
 use clap::Subcommand;

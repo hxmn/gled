@@ -31,7 +31,7 @@ The resulting database is 620 KB.
   MRs, 3,000 issues and 2,000 recent pipelines needs about 19,000 requests, roughly 10 minutes at
   the limit.
 - **Rate limiting.** gled slows down on its own when `RateLimit-Remaining` drops below 10% of the
-  limit, and waits for `RateLimit-Reset` at 0 (plan 0013). On a 429 it retries, honouring
+  limit, and waits for `RateLimit-Reset` at 0 (PLAN-0013). On a 429 it retries, honouring
   `Retry-After`.
 - **Knobs.**
   - `fetch.pipelines.since` shortens the CI window.

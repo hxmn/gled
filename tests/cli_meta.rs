@@ -1,4 +1,4 @@
-//! Integration tests for the meta flags (plan 0002).
+//! Integration tests for the meta flags (PLAN-0002).
 
 use assert_cmd::Command;
 use predicates::prelude::*;

@@ -1,4 +1,4 @@
-//! Jump labels: stable two-letter home-row labels for job and pipeline rows (plan 0015).
+//! Jump labels: stable two-letter home-row labels for job and pipeline rows (PLAN-0015).
 
 use std::collections::{HashMap, VecDeque};
 

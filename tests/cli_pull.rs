@@ -1,4 +1,4 @@
-//! `gled pull` against a mock serving real captured GitLab responses (plan 0006).
+//! `gled pull` against a mock serving real captured GitLab responses (PLAN-0006).
 
 mod common;
 
@@ -324,7 +324,7 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-// Plan 0020: the event stream that drives the `gled pull` progress line.
+// PLAN-0020: the event stream that drives the `gled pull` progress line.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pull_reports_progress_events() {
     use std::sync::{Arc, Mutex};

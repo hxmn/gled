@@ -1,7 +1,7 @@
-# Plan 0006: M4 — Pull engine
+# PLAN-0006: M4 — Pull engine
 
 - Status: Done
-- Milestone: M4 (plan 0001)
+- Milestone: M4 (PLAN-0001)
 - Target version: 0.5.0
 - Related ADRs: ADR-0005, ADR-0006, ADR-0008, ADR-0015
 
@@ -78,7 +78,7 @@ Covered by ADR-0006, ADR-0008 and ADR-0015. Implementation details picked here:
 
 ## Design
 
-- `src/store/migrations/0003_project_data.sql`: every table in plan 0001 §3.5, plus
+- `src/store/migrations/0003_project_data.sql`: every table in PLAN-0001 §3.5, plus
   `instance_features` and `blobs`.
 - `src/store/data.rs`: upsert and replace helpers per table, `set_deleted`, watermark
   get and set, user upsert.

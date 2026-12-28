@@ -1,5 +1,5 @@
 //! Shared helpers for commands that change one item on GitLab: refresh it into the database and
-//! bring the workspace files up to date (plan 0012).
+//! bring the workspace files up to date (PLAN-0012).
 
 use serde_json::Value;
 

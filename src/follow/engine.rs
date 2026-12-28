@@ -805,7 +805,7 @@ impl Engine {
 }
 
 /// Workspace DBs kept open at once. Each holds 3 file descriptors (database, WAL, shared
-/// memory), and macOS allows 256 per process by default (plan 0024).
+/// memory), and macOS allows 256 per process by default (PLAN-0024).
 const MAX_OPEN_DBS: usize = 16;
 
 /// The watched projects' workspace DBs, opened on demand; the least recently used one is closed
@@ -864,7 +864,7 @@ async fn next_cmd(cmds: &mut Option<mpsc::Receiver<Command>>) -> Command {
     }
 }
 
-/// Deadline of one job-log fetch (status and trace, retries included), plan 0023.
+/// Deadline of one job-log fetch (status and trace, retries included), PLAN-0023.
 pub const LOG_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// Pause between job-log fetches while the job runs (and after a failed fetch).
 const LOG_EVERY: Duration = Duration::from_secs(3);
@@ -1081,7 +1081,7 @@ mod tests {
 
     #[tokio::test]
     async fn workspace_dbs_open_on_demand_and_stay_bounded() {
-        // Regression (plan 0024): one DB per project stayed open, 3 descriptors each, and a group
+        // Regression (PLAN-0024): one DB per project stayed open, 3 descriptors each, and a group
         // with ~80 initialized projects ran out of macOS's 256 file descriptors.
         let dir = tempfile::tempdir().unwrap();
         let targets: Vec<Target> = (1..=40)
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[tokio::test]
     async fn quiet_start_does_not_pull_old_feed_events_later() {
-        // Regression (plan 0025): with no feed event in the --since window, the first poll left
+        // Regression (PLAN-0025): with no feed event in the --since window, the first poll left
         // no high-water mark, and the next poll fetched the feed without the cutoff: up to 500 old
         // events, shown above newer ones.
         let server = MockServer::start().await;

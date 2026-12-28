@@ -1,4 +1,4 @@
-//! Creating workspaces for a project, a group (recursive) or the instance (plan 0005).
+//! Creating workspaces for a project, a group (recursive) or the instance (PLAN-0005).
 //!
 //! The CLI layer gathers inputs (flags or prompts); everything here is non-interactive.
 

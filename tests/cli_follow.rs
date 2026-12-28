@@ -1,4 +1,4 @@
-//! `gled follow` against a mock GitLab serving the captured fixtures (plan 0015).
+//! `gled follow` against a mock GitLab serving the captured fixtures (PLAN-0015).
 
 mod common;
 

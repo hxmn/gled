@@ -1,4 +1,4 @@
-# Plan 0020: live progress for `gled pull`
+# PLAN-0020: live progress for `gled pull`
 
 - Status: Done (0.19.0, 2026-11-30)
 - Milestone: ad hoc (feature)
@@ -19,7 +19,7 @@ start stuck, while MRs, issues and CI kept working for minutes. Pull now shows w
 ## Key decisions
 
 None needing the owner: stderr-only, shown only on a terminal without `--json`/`-q`, like the
-`remove` progress (plan 0017). Not part of any JSON or file contract.
+`remove` progress (PLAN-0017). Not part of any JSON or file contract.
 
 ## Design
 

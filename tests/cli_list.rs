@@ -1,4 +1,4 @@
-//! `gled list` / `gled ls` against a pulled fixture workspace (plan 0016).
+//! `gled list` / `gled ls` against a pulled fixture workspace (PLAN-0016).
 
 mod common;
 

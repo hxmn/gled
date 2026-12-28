@@ -1,7 +1,7 @@
-# Plan 0002: M0 — Bootstrap and meta flags
+# PLAN-0002: M0 — Bootstrap and meta flags
 
 - Status: Done
-- Milestone: M0 (plan 0001)
+- Milestone: M0 (PLAN-0001)
 - Target version: 0.1.0
 - Related ADRs: ADR-0010, ADR-0011, ADR-0012, ADR-0013
 
@@ -13,7 +13,7 @@ CI/release workflows, so every later milestone ships a downloadable binary.
 
 ## Key decisions
 
-- **Exit codes, changelog format and the AGENTS.md marker behaviour.** Covered by plan 0001 §2/§3.3
+- **Exit codes, changelog format and the AGENTS.md marker behaviour.** Covered by PLAN-0001 §2/§3.3
   and ADR-0010.
 - **Meta-flag exclusivity** (implementation detail). The four meta flags form a clap `ArgGroup`, so
   at most one is allowed. Combining one with a subcommand is rejected in dispatch with a usage error

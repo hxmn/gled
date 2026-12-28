@@ -1,7 +1,7 @@
-# Plan 0013: M11 — Hardening and v1 readiness
+# PLAN-0013: M11 — Hardening and v1 readiness
 
 - Status: Done
-- Milestone: M11 (plan 0001)
+- Milestone: M11 (PLAN-0001)
 - Target version: 0.12.0
 - Related ADRs: ADR-0005, ADR-0009, ADR-0010, ADR-0011, ADR-0012
 
@@ -45,7 +45,7 @@ Covered by existing ADRs. Implementation details picked here:
   must never push. Instead, `cargo build --release --locked` is verified locally, the workflow is
   linted with actionlint, and the owner verifies the first real release after pushing.
 - **Performance baseline.** Request counts and timings of an initial pull and an incremental pull
-  of the e2e project are recorded in `docs/reference/performance.md`. The numbers come from
+  of the e2e project are recorded in `docs/performance.md`. The numbers come from
   `last-pull.json`.
 
 ## Steps
@@ -56,7 +56,7 @@ Covered by existing ADRs. Implementation details picked here:
 3. Spot-check the error messages and fix wording; add tests for any gaps.
 4. Rewrite `templates/AGENTS.md.tmpl` (complete command reference, file-format cheat sheet, safe
    testing recipe) and `README.md` (user guide).
-5. Write `docs/reference/performance.md`.
+5. Write `docs/performance.md`.
 6. Run the full check suite, the e2e suite, the release build and actionlint.
 
 ## Acceptance criteria

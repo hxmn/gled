@@ -1,9 +1,9 @@
-# Plan 0023: `gled follow` debug pane and stricter job-log timeouts
+# PLAN-0023: `gled follow` debug pane and stricter job-log timeouts
 
 - Status: Done (0.20.0, 2026-12-05)
 - Milestone: ad hoc (owner request, bug fix)
 - Target version: 0.20.0
-- Related ADRs: ADR-0016 (follow), plan 0015
+- Related ADRs: ADR-0016 (follow), PLAN-0015
 
 ## Goal
 

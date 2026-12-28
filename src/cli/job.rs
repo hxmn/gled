@@ -1,4 +1,4 @@
-//! `gled job log ID [--follow]`: print a job log (never stored) (plan 0012).
+//! `gled job log ID [--follow]`: print a job log (never stored) (PLAN-0012).
 
 use std::io::Write;
 use std::time::Duration;

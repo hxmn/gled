@@ -53,7 +53,7 @@ Research (2026-10-22, GitLab master about 19.5) settled the constraints:
 - comment on an MR or issue, through an input box
 - run a pipeline, through a dialog for the ref and variables
 
-Every action is recorded in the oplog and refreshes the item, as the CLI actions do (plan 0012).
+Every action is recorded in the oplog and refreshes the item, as the CLI actions do (PLAN-0012).
 
 ### Transport: polling, plus opt-in WebSocket
 

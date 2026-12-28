@@ -1,4 +1,4 @@
-//! `gled ci run|retry|cancel` (plan 0012).
+//! `gled ci run|retry|cancel` (PLAN-0012).
 
 use anyhow::Result;
 use clap::Subcommand;

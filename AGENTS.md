@@ -17,25 +17,25 @@ gled (GitLab EDitor) is a Rust CLI:
 
 | Path | What |
 |------|------|
-| `docs/plans/0001-gled-v1-roadmap.md` | **The roadmap and current task list.** Milestones M0–M11, with a progress tracker in §6 |
-| `docs/plans/` | One plan per task (`NNNN-<slug>.md`, template in `docs/plans/README.md`) |
+| `docs/plans/PLAN-0001-gled-v1-roadmap.md` | **The roadmap and current task list.** Milestones M0–M11, with a progress tracker in §6 |
+| `docs/plans/` | One plan per task (`PLAN-NNNN-<slug>.md`, template in `docs/plans/README.md`) |
 | `docs/adrs/` | Binding architecture decisions (index and template in `docs/adrs/README.md`) |
-| `docs/reference/gitlab-api.md` | A map of the GitLab REST endpoints gled uses. The official docs win |
+| `docs/specs/SPEC-0001-gitlab-api.md` | A map of the GitLab REST endpoints gled uses. The official docs win |
 | `docs/format.md`, `docs/config.md`, `docs/schema.md` | User-facing specs: file format, config keys, SQL views (written in M5, M1 and M9) |
-| `src/` | Code (module layout in plan 0001 §3.1) |
+| `src/` | Code (module layout in PLAN-0001 §3.1) |
 | `templates/AGENTS.md.tmpl` | Content written by `gled --agents` |
 | `tests/`, `tests/fixtures/gitlab/` | Integration tests and captured API fixtures |
 | `scripts/e2e-gitlab.sh` | Throwaway GitLab CE 18.x container for e2e tests |
 
 ## Current task
 
-Implement plan 0001, one milestone at a time, in order. The next milestone is the first unchecked
-box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starting a milestone.
+Implement PLAN-0001, one milestone at a time, in order. The next milestone is the first unchecked
+box in §6 of `docs/plans/PLAN-0001-gled-v1-roadmap.md`. Read every ADR before starting a milestone.
 
 ## Workflow (mandatory for every task)
 
 1. **Orient.** Read `docs/adrs/README.md`, the relevant ADRs, and the roadmap section for the task.
-2. **Plan first.** Before writing any code, write `docs/plans/NNNN-<slug>.md` from the template:
+2. **Plan first.** Before writing any code, write `docs/plans/PLAN-NNNN-<slug>.md` from the template:
    the next free number, status `In progress`, and the modules, types, endpoints (with doc links),
    steps, tests and acceptance criteria. Add it to the `docs/plans/README.md` index.
 3. **Ask about key decisions.** If the task needs a decision that no accepted ADR covers and that
@@ -45,7 +45,7 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
    note it in the plan.
 4. **Consult the official GitLab docs.** Before implementing or changing an endpoint, read its page
    on docs.gitlab.com. Put the URL in the endpoint function's doc comment. If real behaviour differs
-   from `docs/reference/gitlab-api.md`, fix that file.
+   from `docs/specs/SPEC-0001-gitlab-api.md`, fix that file.
 5. **Implement with tests** (ADR-0011): unit, property, snapshot and wiremock integration tests as
    appropriate. Bugs get a regression test first.
 6. **Verify.** `scripts/check.sh` must pass. It runs these, stopping at the first failure:
@@ -87,7 +87,7 @@ box in §6 of `docs/plans/0001-gled-v1-roadmap.md`. Read every ADR before starti
 ## Code conventions
 
 - **Language and layout.** Rust stable, edition 2024. One package (`gled`) with a library and a
-  binary. Modules as in plan 0001 §3.1.
+  binary. Modules as in PLAN-0001 §3.1.
 - **Errors.**
   - `thiserror` enums in library modules, `anyhow` only in `main.rs` and `cli/`.
   - No `unwrap()` or `expect()` outside tests, except for invariants that are provably impossible

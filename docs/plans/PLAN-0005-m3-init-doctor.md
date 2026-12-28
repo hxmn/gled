@@ -1,7 +1,7 @@
-# Plan 0005: M3 — `gled init` and `gled doctor`
+# PLAN-0005: M3 — `gled init` and `gled doctor`
 
 - Status: Done
-- Milestone: M3 (plan 0001)
+- Milestone: M3 (PLAN-0001)
 - Target version: 0.4.0
 - Related ADRs: ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0009
 

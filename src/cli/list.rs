@@ -1,4 +1,4 @@
-//! `gled list` / `gled ls`: list any mirrored resource (ADR-0017, plan 0016).
+//! `gled list` / `gled ls`: list any mirrored resource (ADR-0017, PLAN-0016).
 
 use anyhow::Result;
 use clap::Args;

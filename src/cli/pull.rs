@@ -1,4 +1,4 @@
-//! `gled pull`: fetch GitLab data into the workspace database (plan 0006).
+//! `gled pull`: fetch GitLab data into the workspace database (PLAN-0006).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

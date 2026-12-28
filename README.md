@@ -324,8 +324,8 @@ make e2e       # end-to-end tests against a throwaway GitLab in Docker
 ```
 
 Conventions are in [AGENTS.md](AGENTS.md), plans in [docs/plans](docs/plans/README.md), the GitLab
-API notes in [docs/reference](docs/reference/), and the performance baseline in
-[docs/reference/performance.md](docs/reference/performance.md).
+API notes in [docs/specs](docs/specs/), and the performance baseline in
+[docs/performance.md](docs/performance.md).
 
 ## License
 

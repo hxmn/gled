@@ -1,4 +1,4 @@
-//! API client behavior against a mock GitLab (plan 0004).
+//! API client behavior against a mock GitLab (PLAN-0004).
 
 use std::time::{Duration, Instant};
 

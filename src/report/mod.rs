@@ -1,4 +1,4 @@
-//! Offline analysis: SQL tables, formatters and reports (plan 0011).
+//! Offline analysis: SQL tables, formatters and reports (PLAN-0011).
 
 pub mod reports;
 pub mod schema;

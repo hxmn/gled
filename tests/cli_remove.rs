@@ -1,4 +1,4 @@
-//! `gled remove artifacts|packages` against a mock GitLab (plan 0010).
+//! `gled remove artifacts|packages` against a mock GitLab (PLAN-0010).
 
 mod common;
 
@@ -229,7 +229,7 @@ async fn packages_keep_latest_and_delete() {
     );
 }
 
-// Progress callbacks (plan 0017): the CLI drives its bars from these.
+// Progress callbacks (PLAN-0017): the CLI drives its bars from these.
 
 fn selection(ids: &[i64]) -> gled::remove::PackageSelection {
     gled::remove::PackageSelection {
@@ -336,7 +336,7 @@ async fn package_sizes_reports_each_package() {
     assert_eq!(seen.load(Ordering::Relaxed), 2);
 }
 
-// Plan 0018: sizes known from the last pull are not fetched again.
+// PLAN-0018: sizes known from the last pull are not fetched again.
 #[tokio::test]
 async fn package_sizes_uses_known_sizes_without_requests() {
     let server = MockServer::start().await;

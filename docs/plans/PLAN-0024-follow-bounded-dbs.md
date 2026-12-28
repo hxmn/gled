@@ -1,9 +1,9 @@
-# Plan 0024: `gled follow` runs out of file descriptors in large workspaces
+# PLAN-0024: `gled follow` runs out of file descriptors in large workspaces
 
 - Status: Done (0.20.1, 2026-12-05)
 - Milestone: ad hoc (bug fix)
 - Target version: 0.20.1
-- Related ADRs: ADR-0016 (follow), plan 0015, plan 0023
+- Related ADRs: ADR-0016 (follow), PLAN-0015, PLAN-0023
 
 ## Goal
 

@@ -1,4 +1,4 @@
-//! `gled mr`: merge request commands (plan 0012).
+//! `gled mr`: merge request commands (PLAN-0012).
 
 use anyhow::Result;
 use clap::Subcommand;

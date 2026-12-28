@@ -1,5 +1,5 @@
 //! `gled push` against a mock GitLab: exact requests, confirmations, staleness, partial failures
-//! (plan 0009).
+//! (PLAN-0009).
 
 mod common;
 

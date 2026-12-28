@@ -1,7 +1,7 @@
-# Plan 0012: M10 — glab-like commands
+# PLAN-0012: M10 — glab-like commands
 
 - Status: Done
-- Milestone: M10 (plan 0001)
+- Milestone: M10 (PLAN-0001)
 - Target version: 0.11.0
 - Related ADRs: ADR-0009, ADR-0013
 

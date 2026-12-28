@@ -5,7 +5,7 @@
 //!
 //! Full-screen UIs call [`capture::start`]: stderr output pauses (it would garble the screen) and
 //! gled's debug events (warnings from other crates) collect in a bounded buffer that the UI drains
-//! with [`capture::take`] (plan 0023).
+//! with [`capture::take`] (PLAN-0023).
 
 use std::io::IsTerminal;
 use std::sync::atomic::Ordering;

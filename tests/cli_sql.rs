@@ -1,4 +1,4 @@
-//! `gled sql` and `gled report` on a workspace pulled from fixtures (plan 0011).
+//! `gled sql` and `gled report` on a workspace pulled from fixtures (PLAN-0011).
 
 mod common;
 

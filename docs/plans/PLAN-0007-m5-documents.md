@@ -1,7 +1,7 @@
-# Plan 0007: M5 — Documents: render and parse
+# PLAN-0007: M5 — Documents: render and parse
 
 - Status: Done
-- Milestone: M5 (plan 0001)
+- Milestone: M5 (PLAN-0001)
 - Target version: 0.6.0
 - Related ADRs: ADR-0002, ADR-0006, ADR-0007, ADR-0008
 

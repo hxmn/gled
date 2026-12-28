@@ -1,4 +1,4 @@
-//! Materialized files after `gled pull` (plan 0007).
+//! Materialized files after `gled pull` (PLAN-0007).
 
 mod common;
 

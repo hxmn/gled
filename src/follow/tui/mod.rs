@@ -1,4 +1,4 @@
-//! The interactive `gled follow` screen (plan 0015): a live activity stream with filter chips,
+//! The interactive `gled follow` screen (PLAN-0015): a live activity stream with filter chips,
 //! jump labels, job log tabs and confirmed actions.
 
 pub mod app;
@@ -21,7 +21,7 @@ use super::engine::{Command, Msg};
 ///
 /// crossterm creates its global input reader once. If that fails (for example kqueue refusing a
 /// `/dev/tty` descriptor on macOS without the `use-dev-tty` feature), `EventStream::new()` panics
-/// with "reader source not set", while `event::poll` returns this error instead (plan 0022).
+/// with "reader source not set", while `event::poll` returns this error instead (PLAN-0022).
 pub fn input_available() -> std::io::Result<()> {
     crossterm::event::poll(Duration::ZERO).map(|_| ())
 }

@@ -1,4 +1,4 @@
-//! Retry policy for GitLab requests (ADR-0005, plan 0004).
+//! Retry policy for GitLab requests (ADR-0005, PLAN-0004).
 
 use std::time::{Duration, SystemTime};
 

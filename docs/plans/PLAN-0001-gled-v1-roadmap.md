@@ -1,9 +1,9 @@
-# Plan 0001: gled v1 roadmap
+# PLAN-0001: gled v1 roadmap
 
 - Status: Implemented (M0–M11 done, v0.12.0, 2026-10-22); 1.0.0 is the owner's call
 - Owner: hxmn
 - Binding decisions: [ADR-0002 … ADR-0013](../adrs/README.md)
-- API reference: [docs/reference/gitlab-api.md](../reference/gitlab-api.md)
+- API reference: [docs/specs/SPEC-0001-gitlab-api.md](../specs/SPEC-0001-gitlab-api.md)
 
 ## 1. Goal
 
@@ -314,7 +314,7 @@ The version shown for each milestone is the target. Before 1.0, minor bumps mark
 - wiremock tests for the initial sync, an incremental sync (asserting the `updated_after` query and
   that only changed parents' discussions are refetched), reconcile, and blob caps.
 - E2E pull of the seeded project. It confirms whether a new note bumps the parent's `updated_at`,
-  and the answer goes into `docs/reference/gitlab-api.md`.
+  and the answer goes into `docs/specs/SPEC-0001-gitlab-api.md`.
 - Initial-sync request counts are logged so later performance work has a baseline.
 
 ### M5: Documents, render and parse (0.6.0)

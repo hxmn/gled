@@ -1,4 +1,4 @@
-//! `gled push`: turn local edits into GitLab API operations (plan 0009, ADR-0009).
+//! `gled push`: turn local edits into GitLab API operations (PLAN-0009, ADR-0009).
 
 pub mod apply;
 

@@ -1,4 +1,4 @@
-//! `gled auth` against a mock GitLab (plan 0004).
+//! `gled auth` against a mock GitLab (PLAN-0004).
 
 mod common;
 

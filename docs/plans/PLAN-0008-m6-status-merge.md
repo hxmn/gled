@@ -1,7 +1,7 @@
-# Plan 0008: M6 — Status, diff, restore, merge on pull
+# PLAN-0008: M6 — Status, diff, restore, merge on pull
 
 - Status: Done
-- Milestone: M6 (plan 0001)
+- Milestone: M6 (PLAN-0001)
 - Target version: 0.7.0
 - Related ADRs: ADR-0007, ADR-0008, ADR-0015
 

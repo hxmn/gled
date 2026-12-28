@@ -1,4 +1,4 @@
-# Plan 0022: `gled follow` panics on macOS with "reader source not set"
+# PLAN-0022: `gled follow` panics on macOS with "reader source not set"
 
 - Status: Done (0.19.3, 2026-12-05)
 - Milestone: ad hoc (bug fix)

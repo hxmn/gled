@@ -1,7 +1,7 @@
-# Plan 0003: M1 — Workspace, store, config
+# PLAN-0003: M1 — Workspace, store, config
 
 - Status: Done
-- Milestone: M1 (plan 0001)
+- Milestone: M1 (PLAN-0001)
 - Target version: 0.2.0
 - Related ADRs: ADR-0002, ADR-0006, ADR-0013
 
@@ -9,11 +9,11 @@
 
 gled can create, discover and open workspaces (`.gled/` with a migrated SQLite DB), and users can
 inspect and change configuration with `gled config`. The keys resolve along the full precedence
-chain from plan 0001 §3.4.
+chain from PLAN-0001 §3.4.
 
 ## Key decisions
 
-All covered by ADR-0002, ADR-0006 and plan 0001 §3.4. Implementation details picked here:
+All covered by ADR-0002, ADR-0006 and PLAN-0001 §3.4. Implementation details picked here:
 
 - **Global config location.** `$GLED_CONFIG_DIR`, then `$XDG_CONFIG_HOME/gled`, then
   `~/.config/gled`, on Linux and macOS alike (CLI convention, like gh and glab). The file is
@@ -79,6 +79,6 @@ All covered by ADR-0002, ADR-0006 and plan 0001 §3.4. Implementation details pi
 ## Acceptance criteria
 
 - [x] fmt, clippy and tests are green.
-- [x] `gled config` works as specified, and every key in plan 0001 §3.4 is registered.
+- [x] `gled config` works as specified, and every key in PLAN-0001 §3.4 is registered.
 - [x] `docs/config.md` is generated and checked.
 - [x] Version 0.2.0, with a changelog entry.

@@ -1,4 +1,4 @@
-# Plan 0014: Makefile for common development tasks
+# PLAN-0014: Makefile for common development tasks
 
 - Status: Done
 - Milestone: ad hoc

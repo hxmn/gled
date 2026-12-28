@@ -1,4 +1,4 @@
-//! `gled status`, `gled diff`, `gled restore` and merge-on-pull conflicts (plan 0008).
+//! `gled status`, `gled diff`, `gled restore` and merge-on-pull conflicts (PLAN-0008).
 
 mod common;
 

@@ -1,5 +1,5 @@
 //! Rendering YAML front matter by hand (stable order, flow lists, hint comments) and parsing it
-//! with serde-saphyr (ADR-0007, plan 0007).
+//! with serde-saphyr (ADR-0007, PLAN-0007).
 
 use serde_json::Value;
 

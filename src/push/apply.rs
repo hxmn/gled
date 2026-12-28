@@ -1,4 +1,4 @@
-//! Executing push plans: freshness checks, operations, refresh and rewrite (plan 0009).
+//! Executing push plans: freshness checks, operations, refresh and rewrite (PLAN-0009).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

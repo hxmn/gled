@@ -1,4 +1,4 @@
-# Plan 0021: `remove packages --all` survives packages GitLab is purging
+# PLAN-0021: `remove packages --all` survives packages GitLab is purging
 
 - Status: Done (0.19.1, 2026-11-30)
 - Milestone: ad hoc (bug fix)

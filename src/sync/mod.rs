@@ -1,4 +1,4 @@
-//! `gled pull`: fill the workspace database from GitLab (plan 0006, ADR-0006/0008/0015).
+//! `gled pull`: fill the workspace database from GitLab (PLAN-0006, ADR-0006/0008/0015).
 
 mod groups;
 pub mod root;
@@ -76,7 +76,7 @@ impl Db {
     }
 }
 
-/// Resource groups of a project pull (plan 0006).
+/// Resource groups of a project pull (PLAN-0006).
 pub const GROUPS: &[&str] = &[
     "project",
     "members",
@@ -346,7 +346,7 @@ pub async fn pull_project(
     report
 }
 
-/// Write files from the database (plan 0007); a failure is reported as the `files` group.
+/// Write files from the database (PLAN-0007); a failure is reported as the `files` group.
 pub(crate) async fn materialize(
     db: &Db,
     root: &std::path::Path,

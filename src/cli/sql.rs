@@ -1,4 +1,4 @@
-//! `gled sql`: read-only SQL over the workspace database (plan 0011).
+//! `gled sql`: read-only SQL over the workspace database (PLAN-0011).
 
 use std::io::Read;
 

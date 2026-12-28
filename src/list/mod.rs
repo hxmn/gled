@@ -1,4 +1,4 @@
-//! `gled list`: one listing engine for every mirrored resource (ADR-0017, plan 0016).
+//! `gled list`: one listing engine for every mirrored resource (ADR-0017, PLAN-0016).
 //!
 //! A resource is a fixed SQL query; its rows are filtered, sorted and limited here, in Rust, so
 //! local and `--remote` listings (an in-memory DB filled from the API) behave identically.

@@ -1,4 +1,4 @@
-//! `gled remove artifacts|packages --older-than DURATION` (plan 0010, ADR-0009).
+//! `gled remove artifacts|packages --older-than DURATION` (PLAN-0010, ADR-0009).
 
 use std::collections::BTreeMap;
 

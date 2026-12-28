@@ -237,7 +237,7 @@ pub fn group_members_all(gid: u64) -> Request {
     Request::get(format!("groups/{gid}/members/all"))
 }
 
-/// Premium; deprecated but frozen in REST (see docs/reference/gitlab-api.md).
+/// Premium; deprecated but frozen in REST (see docs/specs/SPEC-0001-gitlab-api.md).
 /// <https://docs.gitlab.com/api/epics/#list-epics-for-a-group>
 pub fn group_epics(gid: u64) -> Request {
     Request::get(format!("groups/{gid}/epics"))

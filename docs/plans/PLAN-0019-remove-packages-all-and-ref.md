@@ -1,4 +1,4 @@
-# Plan 0019: `gled remove packages --all` and `--ref`
+# PLAN-0019: `gled remove packages --all` and `--ref`
 
 - Status: Done (0.18.0, 2026-11-30)
 - Milestone: ad hoc (feature)
@@ -31,7 +31,7 @@ the ref filter, `!` negation shared with `remove artifacts --ref`.
   - `merge_by_id(lists)`: de-duplicates package listings.
 - `cli/remove.rs`: `--all` and `--ref` on `remove packages`; extra status listings; preview
   `by ref`, `by status`, ref on each candidate line.
-- Docs: `docs/reference/gitlab-api.md` (default statuses, `include_versionless`, `pipeline`),
+- Docs: `docs/specs/SPEC-0001-gitlab-api.md` (default statuses, `include_versionless`, `pipeline`),
   `templates/AGENTS.md.tmpl`, README.
 
 ## Tests

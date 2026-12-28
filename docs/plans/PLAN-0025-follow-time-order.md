@@ -1,9 +1,9 @@
-# Plan 0025: `gled follow` shows old events above new ones
+# PLAN-0025: `gled follow` shows old events above new ones
 
 - Status: Done (0.20.2, 2026-12-05)
 - Milestone: ad hoc (bug fix)
 - Target version: 0.20.2
-- Related ADRs: ADR-0016 (follow), plan 0015
+- Related ADRs: ADR-0016 (follow), PLAN-0015
 
 ## Goal
 

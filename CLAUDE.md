@@ -9,6 +9,6 @@
   Auto mode does not waive Workflow step 3. If a key decision comes up that no ADR covers, stop and
   ask.
 - **Context.** Do broad research (GitLab doc pages, crate APIs) in subagents. Write the conclusions
-  into the plan or into `docs/reference/`, so later sessions don't have to repeat it.
+  into the plan or into `docs/specs/`, so later sessions don't have to repeat it.
 - **Milestones.** One milestone per session, if possible. At the end, report the version, what was
   verified (with the commands run), and anything skipped.

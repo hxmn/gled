@@ -1,4 +1,4 @@
-//! The resource groups of a project pull (plan 0006).
+//! The resource groups of a project pull (PLAN-0006).
 
 use std::collections::BTreeSet;
 use std::future::Future;

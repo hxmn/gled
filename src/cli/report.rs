@@ -1,4 +1,4 @@
-//! `gled report mr-flow|issues|ci|storage` (plan 0011).
+//! `gled report mr-flow|issues|ci|storage` (PLAN-0011).
 
 use anyhow::Result;
 use clap::{Args, Subcommand};

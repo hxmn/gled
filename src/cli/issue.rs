@@ -1,4 +1,4 @@
-//! `gled issue`: issue commands (plan 0012).
+//! `gled issue`: issue commands (PLAN-0012).
 
 use anyhow::Result;
 use clap::Subcommand;

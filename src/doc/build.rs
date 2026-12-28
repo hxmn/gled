@@ -1,4 +1,4 @@
-//! Building documents from synced database rows (plan 0007).
+//! Building documents from synced database rows (PLAN-0007).
 
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};

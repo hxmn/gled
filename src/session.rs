@@ -63,7 +63,7 @@ pub fn client(cfg: &Config, target: &Target, token: Secret) -> Result<Client, ap
 }
 
 /// `gled follow` polls every few seconds, so the next tick is its retry: one request may take at
-/// most [`FOLLOW_TIMEOUT`] (or `api.timeout` if lower) and is tried twice (plan 0023).
+/// most [`FOLLOW_TIMEOUT`] (or `api.timeout` if lower) and is tried twice (PLAN-0023).
 pub fn follow_client(
     cfg: &Config,
     target: &Target,

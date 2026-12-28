@@ -1,4 +1,4 @@
-//! Integration tests for `gled config` (plan 0003).
+//! Integration tests for `gled config` (PLAN-0003).
 
 mod common;
 

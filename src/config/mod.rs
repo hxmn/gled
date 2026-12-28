@@ -1,4 +1,4 @@
-//! Configuration resolution (plan 0001 §3.4).
+//! Configuration resolution (PLAN-0001 §3.4).
 //!
 //! Highest priority first: command-line flag (applied by the caller), `GLED_<KEY>` environment
 //! variable, current workspace, ancestor workspaces, global file, registry default.

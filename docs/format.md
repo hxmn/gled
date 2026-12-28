@@ -2,7 +2,7 @@
 
 `gled pull` writes editable files into the workspace. You (or a coding agent) edit them, and
 `gled push` sends the changes to GitLab. This page is the reference for those files. The design is
-recorded in [ADR-0007](adrs/0007-markdown-document-format.md).
+recorded in [ADR-0007](adrs/ADR-0007-markdown-document-format.md).
 
 ## Layout
 
@@ -193,7 +193,7 @@ Wiki files contain the page content exactly, with no front matter. The path mirr
 
 - **Unmodified files** are rewritten from the server data.
 - **Locally edited files** are merged with the remote changes
-  ([ADR-0008](adrs/0008-sync-merge-conflicts.md)):
+  ([ADR-0008](adrs/ADR-0008-sync-merge-conflicts.md)):
   - Fields changed on only one side merge on their own.
   - Label, assignee and reviewer lists combine both sides.
   - Text is merged line by line.

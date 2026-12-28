@@ -1,7 +1,7 @@
-# Plan 0004: M2 — Credentials and API foundation
+# PLAN-0004: M2 — Credentials and API foundation
 
 - Status: Done
-- Milestone: M2 (plan 0001)
+- Milestone: M2 (PLAN-0001)
 - Target version: 0.3.0
 - Related ADRs: ADR-0003, ADR-0004, ADR-0005, ADR-0011, ADR-0013
 

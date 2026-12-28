@@ -1,4 +1,4 @@
-//! Process exit codes (plan 0001 §3.3) and an error type that carries one.
+//! Process exit codes (PLAN-0001 §3.3) and an error type that carries one.
 
 use std::fmt;
 

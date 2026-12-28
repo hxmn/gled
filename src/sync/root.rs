@@ -1,4 +1,4 @@
-//! Group/instance roots and blob downloads (plan 0006).
+//! Group/instance roots and blob downloads (PLAN-0006).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

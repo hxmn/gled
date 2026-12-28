@@ -1,4 +1,4 @@
-//! The built-in reports (plan 0011). Each returns named tables built on the `v_*` views.
+//! The built-in reports (PLAN-0011). Each returns named tables built on the `v_*` views.
 
 use std::collections::BTreeMap;
 

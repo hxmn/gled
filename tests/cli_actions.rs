@@ -1,4 +1,4 @@
-//! glab-like commands against a mock GitLab (plan 0012).
+//! glab-like commands against a mock GitLab (PLAN-0012).
 
 mod common;
 

@@ -1,4 +1,4 @@
-//! `gled init` and `gled doctor` against a mock GitLab (plan 0005).
+//! `gled init` and `gled doctor` against a mock GitLab (PLAN-0005).
 
 mod common;
 

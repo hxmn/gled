@@ -1,4 +1,4 @@
-//! `gled follow`: live activity of a project, group or instance (ADR-0016, plan 0015).
+//! `gled follow`: live activity of a project, group or instance (ADR-0016, PLAN-0015).
 //!
 //! The engine polls GitLab and turns what it sees into [`FollowEvent`]s. They are shown in the
 //! TUI, or streamed as lines/NDJSON without a terminal.

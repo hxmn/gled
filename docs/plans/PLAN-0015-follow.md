@@ -1,4 +1,4 @@
-# Plan 0015: `gled follow`, the live activity monitor
+# PLAN-0015: `gled follow`, the live activity monitor
 
 - Status: Done (0.13.0–0.15.0, 2026-10-22)
 - Milestone: ad hoc (feature)
