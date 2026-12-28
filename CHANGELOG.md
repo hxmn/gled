@@ -6,6 +6,15 @@ All notable changes to gled are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-28
+
+### Security
+
+- serde_json 1.0.157 fixes a stack overflow on crafted JSON and two other flaws
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
+- zbus 5.19.1, used for the Linux keyring, fixes a denial of service over D-Bus
+  (RUSTSEC-2026-0724).
+
 ## [0.20.2] - 2026-12-05
 
 ### Fixed
