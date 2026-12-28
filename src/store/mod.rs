@@ -3,12 +3,12 @@
 use std::path::{Path, PathBuf};
 
 mod credentials;
-pub mod data;
-mod docs;
+mod documents;
 mod entities;
+pub mod mirror;
 
-pub use credentials::CredRow;
-pub use docs::DocRow;
+pub use credentials::CredentialRow;
+pub use documents::DocumentRow;
 pub use entities::IndexedProject;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -50,7 +50,7 @@ pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 
 /// An open workspace database.
 pub struct Store {
-    conn: Connection,
+    connection: Connection,
     path: PathBuf,
 }
 
@@ -70,7 +70,7 @@ impl Store {
             .map_err(open_err)?;
         migrate(&mut conn, path)?;
         Ok(Self {
-            conn,
+            connection: conn,
             path: path.to_path_buf(),
         })
     }
@@ -84,7 +84,7 @@ impl Store {
         })?;
         migrate(&mut conn, path)?;
         Ok(Self {
-            conn,
+            connection: conn,
             path: path.to_path_buf(),
         })
     }
@@ -101,7 +101,7 @@ impl Store {
         })?;
         conn.pragma_update(None, "query_only", "ON")?;
         Ok(Self {
-            conn,
+            connection: conn,
             path: path.to_path_buf(),
         })
     }
@@ -110,23 +110,23 @@ impl Store {
         &self.path
     }
 
-    pub fn conn(&self) -> &Connection {
-        &self.conn
+    pub fn connection(&self) -> &Connection {
+        &self.connection
     }
 
-    pub fn conn_mut(&mut self) -> &mut Connection {
-        &mut self.conn
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.connection
     }
 
-    pub fn meta_get(&self, key: &str) -> Result<Option<String>> {
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
         Ok(self
-            .conn
+            .connection
             .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
             .optional()?)
     }
 
-    pub fn meta_set(&self, key: &str, value: &str) -> Result<()> {
-        self.conn.execute(
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.connection.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             params![key, value],
@@ -134,17 +134,17 @@ impl Store {
         Ok(())
     }
 
-    pub fn config_get(&self, key: &str) -> Result<Option<String>> {
+    pub fn config_value(&self, key: &str) -> Result<Option<String>> {
         Ok(self
-            .conn
+            .connection
             .query_row("SELECT value FROM config WHERE key = ?1", [key], |r| {
                 r.get(0)
             })
             .optional()?)
     }
 
-    pub fn config_set(&self, key: &str, value: &str) -> Result<()> {
-        self.conn.execute(
+    pub fn set_config(&self, key: &str, value: &str) -> Result<()> {
+        self.connection.execute(
             "INSERT INTO config (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             params![key, value],
@@ -153,31 +153,31 @@ impl Store {
     }
 
     /// Remove a key; returns whether it was set.
-    pub fn config_unset(&self, key: &str) -> Result<bool> {
+    pub fn unset_config(&self, key: &str) -> Result<bool> {
         Ok(self
-            .conn
+            .connection
             .execute("DELETE FROM config WHERE key = ?1", [key])?
             > 0)
     }
 
     /// All workspace config values, sorted by key.
-    pub fn config_all(&self) -> Result<Vec<(String, String)>> {
+    pub fn config_values(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self
-            .conn
+            .connection
             .prepare("SELECT key, value FROM config ORDER BY key")?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }
 
-fn migrate(conn: &mut Connection, path: &Path) -> Result<()> {
+fn migrate(connection: &mut Connection, path: &Path) -> Result<()> {
     let migrations = Migrations::from_slice(MIGRATIONS);
-    match migrations.to_latest(conn) {
+    match migrations.to_latest(connection) {
         Ok(()) => Ok(()),
         Err(rusqlite_migration::Error::MigrationDefinition(
             MigrationDefinitionError::DatabaseTooFarAhead,
         )) => {
-            let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            let found: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
             Err(StoreError::TooNew {
                 path: path.to_path_buf(),
                 found,
@@ -201,27 +201,27 @@ mod tests {
     }
 
     #[test]
-    fn open_reopen_and_kv() {
+    fn values_survive_reopening() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("gled.db");
         {
             let s = Store::open(&path).unwrap();
-            s.meta_set("kind", "project").unwrap();
-            s.config_set("fetch.artifacts", "true").unwrap();
-            s.config_set("api.concurrency", "4").unwrap();
+            s.set_meta("kind", "project").unwrap();
+            s.set_config("fetch.artifacts", "true").unwrap();
+            s.set_config("api.concurrency", "4").unwrap();
         }
         let s = Store::open(&path).unwrap();
-        assert_eq!(s.meta_get("kind").unwrap().as_deref(), Some("project"));
+        assert_eq!(s.meta("kind").unwrap().as_deref(), Some("project"));
         assert_eq!(
-            s.config_all().unwrap(),
+            s.config_values().unwrap(),
             vec![
                 ("api.concurrency".into(), "4".into()),
                 ("fetch.artifacts".into(), "true".into())
             ]
         );
-        assert!(s.config_unset("api.concurrency").unwrap());
-        assert!(!s.config_unset("api.concurrency").unwrap());
-        assert_eq!(s.config_get("api.concurrency").unwrap(), None);
+        assert!(s.unset_config("api.concurrency").unwrap());
+        assert!(!s.unset_config("api.concurrency").unwrap());
+        assert_eq!(s.config_value("api.concurrency").unwrap(), None);
     }
 
     #[test]
@@ -245,6 +245,6 @@ mod tests {
         let path = dir.path().join("gled.db");
         drop(Store::open(&path).unwrap());
         let ro = Store::open_read_only(&path).unwrap();
-        assert!(ro.config_set("a", "b").is_err());
+        assert!(ro.set_config("a", "b").is_err());
     }
 }

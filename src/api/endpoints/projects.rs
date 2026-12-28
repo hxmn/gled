@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::api::models::{Project, typed};
-use crate::api::{ApiError, Client, Pager, Request, Result, enc};
+use crate::api::{ApiError, Client, Pager, Request, Result, encode};
 
 /// A project with its raw JSON.
 #[derive(Debug, Clone)]
@@ -24,7 +24,7 @@ pub(crate) fn decode_project(raw: Value, url: &str) -> Result<ProjectWithRaw> {
 /// `GET /projects/:id` by numeric id or full path.
 /// <https://docs.gitlab.com/api/projects/#retrieve-a-project>
 pub async fn get(client: &Client, id_or_path: &str) -> Result<ProjectWithRaw> {
-    let path = format!("projects/{}", enc(id_or_path));
+    let path = format!("projects/{}", encode(id_or_path));
     let raw = client.send(&Request::get(path.clone())).await?.body;
     decode_project(raw, &path)
 }
@@ -41,18 +41,18 @@ pub struct ListQuery {
 }
 
 /// `GET /projects`. <https://docs.gitlab.com/api/projects/#list-all-projects>
-pub fn list(client: &Client, q: &ListQuery) -> Pager {
+pub fn list(client: &Client, query: &ListQuery) -> Pager {
     let mut req = Request::get("projects");
-    if q.membership {
+    if query.membership {
         req = req.query("membership", "true");
     }
-    if let Some(s) = &q.search {
+    if let Some(s) = &query.search {
         req = req.query("search", s).query("search_namespaces", "true");
     }
-    if let Some(a) = q.archived {
+    if let Some(a) = query.archived {
         req = req.query("archived", a);
     }
-    req = if q.keyset {
+    req = if query.keyset {
         req.query("pagination", "keyset")
             .query("order_by", "id")
             .query("sort", "asc")

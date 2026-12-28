@@ -14,12 +14,12 @@ use crate::api::endpoints::write::{self as w, Owner};
 use crate::changes::{self, Change, ListChange};
 use crate::doc::{self, Document, wiki};
 use crate::status::{self, Entry};
-use crate::store::{DocRow, Store};
+use crate::store::{DocumentRow, Store};
 
 /// One API operation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-pub enum Op {
+pub enum Operation {
     Update {
         params: Value,
     },
@@ -91,17 +91,17 @@ pub enum Danger {
     Delete,
 }
 
-fn short_id(s: &str) -> &str {
-    &s[..s.len().min(8)]
+fn short_id(text: &str) -> &str {
+    &text[..text.len().min(8)]
 }
 
-impl Op {
+impl Operation {
     pub fn danger(&self) -> Option<Danger> {
         match self {
-            Op::Merge { .. } => Some(Danger::Merge),
-            Op::WikiDelete { .. } | Op::LabelDelete { .. } | Op::MilestoneDelete { .. } => {
-                Some(Danger::Delete)
-            }
+            Operation::Merge { .. } => Some(Danger::Merge),
+            Operation::WikiDelete { .. }
+            | Operation::LabelDelete { .. }
+            | Operation::MilestoneDelete { .. } => Some(Danger::Delete),
             _ => None,
         }
     }
@@ -114,11 +114,13 @@ impl Op {
                 .unwrap_or_default()
         };
         match self {
-            Op::Update { params } => format!("update {}", keys(params)),
-            Op::EditNote { note, .. } => format!("edit your comment {note}"),
-            Op::Reply { discussion, .. } => format!("reply to thread {}", short_id(discussion)),
-            Op::Note { .. } => "add a new comment".into(),
-            Op::Resolve {
+            Operation::Update { params } => format!("update {}", keys(params)),
+            Operation::EditNote { note, .. } => format!("edit your comment {note}"),
+            Operation::Reply { discussion, .. } => {
+                format!("reply to thread {}", short_id(discussion))
+            }
+            Operation::Note { .. } => "add a new comment".into(),
+            Operation::Resolve {
                 discussion,
                 resolved,
             } => format!(
@@ -126,7 +128,7 @@ impl Op {
                 if *resolved { "resolve" } else { "unresolve" },
                 short_id(discussion)
             ),
-            Op::Merge { params } => format!(
+            Operation::Merge { params } => format!(
                 "MERGE{}",
                 if params.get("squash") == Some(&Value::Bool(true)) {
                     " (squash)"
@@ -134,32 +136,32 @@ impl Op {
                     ""
                 }
             ),
-            Op::Create { params } => format!(
+            Operation::Create { params } => format!(
                 "create {:?}",
                 params
                     .get("title")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
             ),
-            Op::WikiCreate { slug, .. } => format!("create wiki page {slug:?}"),
-            Op::WikiUpdate { slug, .. } => format!("update wiki page {slug:?}"),
-            Op::WikiDelete { slug } => format!("DELETE wiki page {slug:?}"),
-            Op::LabelCreate { params } => format!(
+            Operation::WikiCreate { slug, .. } => format!("create wiki page {slug:?}"),
+            Operation::WikiUpdate { slug, .. } => format!("update wiki page {slug:?}"),
+            Operation::WikiDelete { slug } => format!("DELETE wiki page {slug:?}"),
+            Operation::LabelCreate { params } => format!(
                 "create label {:?}",
                 params["name"].as_str().unwrap_or_default()
             ),
-            Op::LabelUpdate { name, params, .. } => {
+            Operation::LabelUpdate { name, params, .. } => {
                 format!("update label {name:?}: {}", keys(params))
             }
-            Op::LabelDelete { name, .. } => format!("DELETE label {name:?}"),
-            Op::MilestoneCreate { params } => format!(
+            Operation::LabelDelete { name, .. } => format!("DELETE label {name:?}"),
+            Operation::MilestoneCreate { params } => format!(
                 "create milestone {:?}",
                 params["title"].as_str().unwrap_or_default()
             ),
-            Op::MilestoneUpdate { title, params, .. } => {
+            Operation::MilestoneUpdate { title, params, .. } => {
                 format!("update milestone {title:?}: {}", keys(params))
             }
-            Op::MilestoneDelete { title, .. } => format!("DELETE milestone {title:?}"),
+            Operation::MilestoneDelete { title, .. } => format!("DELETE milestone {title:?}"),
         }
     }
 }
@@ -172,7 +174,7 @@ pub enum Payload {
         iid: i64,
         base: Box<Document>,
         local: Box<Document>,
-        row: DocRow,
+        row: DocumentRow,
     },
     New {
         kind: doc::Kind,
@@ -183,12 +185,12 @@ pub enum Payload {
         format: String,
         base: Option<String>,
         content: Option<String>,
-        row: Option<DocRow>,
+        row: Option<DocumentRow>,
     },
     List {
         labels: bool,
         base: Value,
-        row: DocRow,
+        row: DocumentRow,
     },
     None,
 }
@@ -198,7 +200,7 @@ pub enum Payload {
 pub struct FilePlan {
     pub path: String,
     pub kind: String,
-    pub ops: Vec<Op>,
+    pub ops: Vec<Operation>,
     pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
@@ -226,7 +228,7 @@ impl FilePlan {
 }
 
 /// Settings for planning.
-pub struct PlanCtx<'a> {
+pub struct PlanContext<'a> {
     pub client: &'a Client,
     pub store: &'a Store,
     pub owner: Owner,
@@ -238,7 +240,7 @@ pub struct PlanCtx<'a> {
     users: RefCell<BTreeMap<String, Option<i64>>>,
 }
 
-impl<'a> PlanCtx<'a> {
+impl<'a> PlanContext<'a> {
     pub fn new(
         client: &'a Client,
         store: &'a Store,
@@ -264,7 +266,7 @@ impl<'a> PlanCtx<'a> {
         }
     }
 
-    fn pid(&self) -> Option<u64> {
+    fn owner_id(&self) -> Option<u64> {
         match self.owner {
             Owner::Project(id) => Some(id),
             Owner::Group(_) => None,
@@ -277,7 +279,7 @@ impl<'a> PlanCtx<'a> {
         }
         let local: Option<i64> = self
             .store
-            .conn()
+            .connection()
             .query_row(
                 "SELECT id FROM users WHERE username = ?1",
                 [username],
@@ -312,7 +314,7 @@ impl<'a> PlanCtx<'a> {
 
     fn milestone_id(&self, title: &str) -> Option<i64> {
         self.store
-            .conn()
+            .connection()
             .query_row(
                 "SELECT id FROM milestones WHERE title = ?1 ORDER BY project_id IS NULL, id LIMIT 1",
                 [title],
@@ -323,7 +325,7 @@ impl<'a> PlanCtx<'a> {
 
     fn known_labels(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
-        if let Ok(mut stmt) = self.store.conn().prepare("SELECT name FROM labels")
+        if let Ok(mut stmt) = self.store.connection().prepare("SELECT name FROM labels")
             && let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0))
         {
             out.extend(rows.flatten());
@@ -360,16 +362,16 @@ impl<'a> PlanCtx<'a> {
 }
 
 /// Title as GitLab stores it (draft prefix restored).
-pub fn api_title(d: &Document) -> String {
-    if d.kind() == doc::Kind::Mr && d.draft {
-        format!("Draft: {}", d.title)
+pub fn api_title(document: &Document) -> String {
+    if document.kind() == doc::Kind::Mr && document.draft {
+        format!("Draft: {}", document.title)
     } else {
-        d.title.clone()
+        document.title.clone()
     }
 }
 
-fn kind_name(k: doc::Kind) -> &'static str {
-    match k {
+fn kind_name(kind: doc::Kind) -> &'static str {
+    match kind {
         doc::Kind::Mr => "mr",
         doc::Kind::Issue => "issue",
     }
@@ -377,17 +379,17 @@ fn kind_name(k: doc::Kind) -> &'static str {
 
 /// Plan everything that changed in a workspace (optionally only `paths`, workspace-relative).
 pub async fn plan_workspace(
-    ctx: &PlanCtx<'_>,
+    cx: &PlanContext<'_>,
     root: &Path,
     only: Option<&BTreeSet<String>>,
 ) -> Result<Vec<FilePlan>, crate::store::StoreError> {
-    let entries = status::local_status(root, ctx.store, ctx.me.as_deref())?;
+    let entries = status::local_status(root, cx.store, cx.me.as_deref())?;
     let mut plans = Vec::new();
     for e in entries {
         if only.is_some_and(|o| !o.contains(&e.path)) {
             continue;
         }
-        let plan = plan_entry(ctx, root, &e).await?;
+        let plan = plan_entry(cx, root, &e).await?;
         if plan.ops.is_empty() && plan.blocked.is_none() && plan.warnings.is_empty() {
             continue;
         }
@@ -397,17 +399,17 @@ pub async fn plan_workspace(
 }
 
 async fn plan_entry(
-    ctx: &PlanCtx<'_>,
+    cx: &PlanContext<'_>,
     root: &Path,
-    e: &Entry,
+    entry: &Entry,
 ) -> Result<FilePlan, crate::store::StoreError> {
-    let plan = FilePlan::new(&e.path, &e.kind);
-    match (e.code, e.kind.as_str()) {
-        ('!', _) => return Ok(plan.block(format!("invalid file: {}", e.summary))),
+    let plan = FilePlan::new(&entry.path, &entry.kind);
+    match (entry.code, entry.kind.as_str()) {
+        ('!', _) => return Ok(plan.block(format!("invalid file: {}", entry.summary))),
         ('C', _) => {
             return Ok(plan.block(format!(
                 "unresolved conflicts ({}); edit the file first",
-                e.summary
+                entry.summary
             )));
         }
         ('D', "mr" | "issue") => {
@@ -417,15 +419,15 @@ async fn plan_entry(
         }
         ('D', "labels" | "milestones") => {
             let mut p = plan;
-            p.warnings.push(format!("{} was deleted; nothing to push (it is not a request to delete everything). `gled restore` brings it back", e.path));
+            p.warnings.push(format!("{} was deleted; nothing to push (it is not a request to delete everything). `gled restore` brings it back", entry.path));
             return Ok(p);
         }
         _ => {}
     }
-    let text = std::fs::read_to_string(root.join(&e.path)).ok();
-    match e.kind.as_str() {
+    let text = std::fs::read_to_string(root.join(&entry.path)).ok();
+    match entry.kind.as_str() {
         "mr" | "issue" => {
-            let kind = if e.kind == "mr" {
+            let kind = if entry.kind == "mr" {
                 doc::Kind::Mr
             } else {
                 doc::Kind::Issue
@@ -435,38 +437,38 @@ async fn plan_entry(
                 Ok(d) => d,
                 Err(err) => return Ok(plan.block(format!("invalid file: {err}"))),
             };
-            if e.code == 'A' {
-                return Ok(plan_new(ctx, plan, kind, local).await);
+            if entry.code == 'A' {
+                return Ok(plan_new(cx, plan, kind, local).await);
             }
-            let Some(row) = ctx.store.doc_by_path(&e.path)? else {
+            let Some(row) = cx.store.document_by_path(&entry.path)? else {
                 return Ok(plan);
             };
             let Ok(base) = serde_json::from_str::<Document>(&row.base) else {
                 return Ok(plan.block("the stored base is unreadable; run `gled pull --full`"));
             };
-            Ok(plan_doc(ctx, plan, kind, base, local, row).await)
+            Ok(plan_document(cx, plan, kind, base, local, row).await)
         }
-        "wiki" => Ok(plan_wiki(ctx, plan, e, text)?),
+        "wiki" => Ok(plan_wiki(cx, plan, entry, text)?),
         "labels" | "milestones" => {
-            let Some(row) = ctx.store.doc_by_path(&e.path)? else {
+            let Some(row) = cx.store.document_by_path(&entry.path)? else {
                 return Ok(plan);
             };
-            Ok(plan_list(plan, e, row))
+            Ok(plan_list(plan, entry, row))
         }
         _ => Ok(plan),
     }
 }
 
-async fn plan_doc(
-    ctx: &PlanCtx<'_>,
+async fn plan_document(
+    cx: &PlanContext<'_>,
     mut plan: FilePlan,
     kind: doc::Kind,
     base: Document,
     local: Document,
-    row: DocRow,
+    row: DocumentRow,
 ) -> FilePlan {
     let iid = base.iid.unwrap_or_default();
-    let changes = changes::doc_changes(&base, &local, ctx.me.as_deref());
+    let changes = changes::document_changes(&base, &local, cx.me.as_deref());
     let mut params = Map::new();
     let (mut edits, mut replies, mut notes, mut resolves) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -513,7 +515,7 @@ async fn plan_doc(
                 None => {
                     params.insert("milestone_id".into(), json!(0));
                 }
-                Some(t) => match ctx.milestone_id(t) {
+                Some(t) => match cx.milestone_id(t) {
                     Some(id) => {
                         params.insert("milestone_id".into(), json!(id));
                     }
@@ -542,7 +544,7 @@ async fn plan_doc(
             } => {
                 if !added.is_empty() {
                     params.insert("add_labels".into(), json!(added.join(",")));
-                    let known = ctx.known_labels();
+                    let known = cx.known_labels();
                     for l in added.iter().filter(|l| !known.contains(*l)) {
                         plan.warnings.push(format!(
                             "label {l:?} does not exist yet; GitLab will create it"
@@ -556,10 +558,10 @@ async fn plan_doc(
             Change::Set {
                 field: "assignees", ..
             } => {
-                if !ctx.enterprise && local.assignees.len() > 1 {
+                if !cx.enterprise && local.assignees.len() > 1 {
                     return plan.block("GitLab CE allows only one assignee");
                 }
-                match ctx.user_ids(&local.assignees).await {
+                match cx.user_ids(&local.assignees).await {
                     Ok(ids) => {
                         params.insert("assignee_ids".into(), json!(ids));
                     }
@@ -568,7 +570,7 @@ async fn plan_doc(
             }
             Change::Set {
                 field: "reviewers", ..
-            } => match ctx.user_ids(&local.reviewers).await {
+            } => match cx.user_ids(&local.reviewers).await {
                 Ok(ids) => {
                     params.insert("reviewer_ids".into(), json!(ids));
                 }
@@ -576,12 +578,12 @@ async fn plan_doc(
             },
             Change::Set { .. } => {}
             Change::Description { to, .. } => {
-                ctx.quick_action_check(&mut plan, "the description", to);
+                cx.quick_action_check(&mut plan, "the description", to);
                 params.insert("description".into(), json!(to));
             }
             Change::Reply { thread, text } => {
-                ctx.quick_action_check(&mut plan, "a reply", text);
-                replies.push(Op::Reply {
+                cx.quick_action_check(&mut plan, "a reply", text);
+                replies.push(Operation::Reply {
                     discussion: thread.clone(),
                     body: text.clone(),
                 });
@@ -592,7 +594,7 @@ async fn plan_doc(
                         "issue threads cannot be resolved through the API; checkbox ignored".into(),
                     );
                 } else {
-                    resolves.push(Op::Resolve {
+                    resolves.push(Operation::Resolve {
                         discussion: thread.clone(),
                         resolved: *resolved,
                     });
@@ -607,8 +609,8 @@ async fn plan_doc(
                 ..
             } => {
                 if *own {
-                    ctx.quick_action_check(&mut plan, "an edited comment", to);
-                    edits.push(Op::EditNote {
+                    cx.quick_action_check(&mut plan, "an edited comment", to);
+                    edits.push(Operation::EditNote {
                         discussion: thread.clone(),
                         note: *note,
                         body: to.clone(),
@@ -618,8 +620,8 @@ async fn plan_doc(
                 }
             }
             Change::NewComment { text } => {
-                ctx.quick_action_check(&mut plan, "a new comment", text);
-                notes.push(Op::Note { body: text.clone() });
+                cx.quick_action_check(&mut plan, "a new comment", text);
+                notes.push(Operation::Note { body: text.clone() });
             }
             Change::MetaEdited => plan
                 .warnings
@@ -630,7 +632,7 @@ async fn plan_doc(
         params.insert("title".into(), json!(api_title(&local)));
     }
     if !params.is_empty() {
-        plan.ops.push(Op::Update {
+        plan.ops.push(Operation::Update {
             params: Value::Object(params),
         });
     }
@@ -647,7 +649,7 @@ async fn plan_doc(
         if let Some(sha) = sha {
             p["sha"] = sha;
         }
-        plan.ops.push(Op::Merge { params: p });
+        plan.ops.push(Operation::Merge { params: p });
     }
     if plan.blocked.is_some() {
         plan.ops.clear();
@@ -663,7 +665,7 @@ async fn plan_doc(
 }
 
 async fn plan_new(
-    ctx: &PlanCtx<'_>,
+    cx: &PlanContext<'_>,
     mut plan: FilePlan,
     kind: doc::Kind,
     local: Document,
@@ -675,12 +677,12 @@ async fn plan_new(
     let mut p = Map::new();
     p.insert("title".into(), json!(api_title(&local)));
     if !local.description.trim().is_empty() {
-        ctx.quick_action_check(&mut plan, "the description", &local.description);
+        cx.quick_action_check(&mut plan, "the description", &local.description);
         p.insert("description".into(), json!(local.description));
     }
     if !local.labels.is_empty() {
         p.insert("labels".into(), json!(local.labels.join(",")));
-        let known = ctx.known_labels();
+        let known = cx.known_labels();
         for l in local.labels.iter().filter(|l| !known.contains(*l)) {
             plan.warnings.push(format!(
                 "label {l:?} does not exist yet; GitLab will create it"
@@ -688,7 +690,7 @@ async fn plan_new(
         }
     }
     if let Some(t) = &local.milestone {
-        match ctx.milestone_id(t) {
+        match cx.milestone_id(t) {
             Some(id) => {
                 p.insert("milestone_id".into(), json!(id));
             }
@@ -696,10 +698,10 @@ async fn plan_new(
         }
     }
     if !local.assignees.is_empty() {
-        if !ctx.enterprise && local.assignees.len() > 1 {
+        if !cx.enterprise && local.assignees.len() > 1 {
             return plan.block("GitLab CE allows only one assignee");
         }
-        match ctx.user_ids(&local.assignees).await {
+        match cx.user_ids(&local.assignees).await {
             Ok(ids) => {
                 p.insert("assignee_ids".into(), json!(ids));
             }
@@ -714,7 +716,7 @@ async fn plan_new(
             let Some(target) = local
                 .target_branch
                 .clone()
-                .or_else(|| ctx.default_branch.clone())
+                .or_else(|| cx.default_branch.clone())
             else {
                 return plan.block("target_branch is required");
             };
@@ -726,7 +728,7 @@ async fn plan_new(
                 json!(local.remove_source_branch),
             );
             if !local.reviewers.is_empty() {
-                match ctx.user_ids(&local.reviewers).await {
+                match cx.user_ids(&local.reviewers).await {
                     Ok(ids) => {
                         p.insert("reviewer_ids".into(), json!(ids));
                     }
@@ -752,11 +754,11 @@ async fn plan_new(
             local.state
         ));
     }
-    plan.ops.push(Op::Create {
+    plan.ops.push(Operation::Create {
         params: Value::Object(p),
     });
     for c in &local.new_comments {
-        plan.ops.push(Op::Note { body: c.clone() });
+        plan.ops.push(Operation::Note { body: c.clone() });
     }
     if plan.blocked.is_some() {
         plan.ops.clear();
@@ -769,16 +771,16 @@ async fn plan_new(
 }
 
 fn plan_wiki(
-    ctx: &PlanCtx<'_>,
+    cx: &PlanContext<'_>,
     mut plan: FilePlan,
-    e: &Entry,
+    entry: &Entry,
     text: Option<String>,
 ) -> Result<FilePlan, crate::store::StoreError> {
-    if ctx.pid().is_none() {
+    if cx.owner_id().is_none() {
         return Ok(plan);
     }
-    let row = ctx.store.doc_by_path(&e.path)?;
-    let (slug, format) = match (&row, wiki::slug_for(Path::new(&e.path))) {
+    let row = cx.store.document_by_path(&entry.path)?;
+    let (slug, format) = match (&row, wiki::slug_for(Path::new(&entry.path))) {
         (Some(r), Some((_, f))) => (r.key.clone(), f.to_string()),
         (None, Some((s, f))) => (s, f.to_string()),
         (Some(r), None) => (r.key.clone(), "markdown".to_string()),
@@ -791,14 +793,14 @@ fn plan_wiki(
             .as_str()
             .map(str::to_string)
     });
-    match (e.code, &text) {
-        ('A', Some(t)) => plan.ops.push(Op::WikiCreate {
+    match (entry.code, &text) {
+        ('A', Some(t)) => plan.ops.push(Operation::WikiCreate {
             slug: slug.clone(),
             format: format.clone(),
             content: t.clone(),
         }),
-        ('D', _) => plan.ops.push(Op::WikiDelete { slug: slug.clone() }),
-        ('M', Some(t)) => plan.ops.push(Op::WikiUpdate {
+        ('D', _) => plan.ops.push(Operation::WikiDelete { slug: slug.clone() }),
+        ('M', Some(t)) => plan.ops.push(Operation::WikiUpdate {
             slug: slug.clone(),
             content: t.clone(),
         }),
@@ -814,15 +816,15 @@ fn plan_wiki(
     Ok(plan)
 }
 
-fn plan_list(mut plan: FilePlan, e: &Entry, row: DocRow) -> FilePlan {
-    let labels = e.kind == "labels";
-    for c in &e.list_changes {
+fn plan_list(mut plan: FilePlan, tracked: &Entry, row: DocumentRow) -> FilePlan {
+    let labels = tracked.kind == "labels";
+    for c in &tracked.list_changes {
         let op = match (labels, c) {
             (true, ListChange::Create { name, entry }) => {
                 let mut p =
                     json!({"name": name, "color": entry["color"].as_str().unwrap_or("#6699cc")});
                 copy_some(&mut p, entry, &["description", "priority"]);
-                Op::LabelCreate { params: p }
+                Operation::LabelCreate { params: p }
             }
             (
                 true,
@@ -838,20 +840,20 @@ fn plan_list(mut plan: FilePlan, e: &Entry, row: DocRow) -> FilePlan {
                     let key = if f == "name" { "new_name" } else { f.as_str() };
                     p.insert(key.to_string(), entry[f.as_str()].clone());
                 }
-                Op::LabelUpdate {
+                Operation::LabelUpdate {
                     id: *id,
                     name: name.clone(),
                     params: Value::Object(p),
                 }
             }
-            (true, ListChange::Delete { id, name }) => Op::LabelDelete {
+            (true, ListChange::Delete { id, name }) => Operation::LabelDelete {
                 id: *id,
                 name: name.clone(),
             },
             (false, ListChange::Create { name, entry }) => {
                 let mut p = json!({"title": name});
                 copy_some(&mut p, entry, &["description", "start_date", "due_date"]);
-                Op::MilestoneCreate { params: p }
+                Operation::MilestoneCreate { params: p }
             }
             (
                 false,
@@ -875,13 +877,13 @@ fn plan_list(mut plan: FilePlan, e: &Entry, row: DocRow) -> FilePlan {
                         p.insert(f.clone(), entry[f.as_str()].clone());
                     }
                 }
-                Op::MilestoneUpdate {
+                Operation::MilestoneUpdate {
                     id: *id,
                     title: name.clone(),
                     params: Value::Object(p),
                 }
             }
-            (false, ListChange::Delete { id, name }) => Op::MilestoneDelete {
+            (false, ListChange::Delete { id, name }) => Operation::MilestoneDelete {
                 id: *id,
                 title: name.clone(),
             },
@@ -893,10 +895,10 @@ fn plan_list(mut plan: FilePlan, e: &Entry, row: DocRow) -> FilePlan {
     plan
 }
 
-fn copy_some(dst: &mut Value, src: &Value, keys: &[&str]) {
+fn copy_some(target: &mut Value, source: &Value, keys: &[&str]) {
     for k in keys {
-        if let Some(v) = src.get(*k).filter(|v| !v.is_null()) {
-            dst[*k] = v.clone();
+        if let Some(v) = source.get(*k).filter(|v| !v.is_null()) {
+            target[*k] = v.clone();
         }
     }
 }

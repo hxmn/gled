@@ -6,8 +6,8 @@ use std::fmt;
 pub struct Secret(String);
 
 impl Secret {
-    pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self(secret.into())
     }
 
     /// The secret value. Only for sending it where it belongs (an HTTP header, a credential
@@ -38,7 +38,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redacted() {
+    fn secrets_are_redacted_in_debug_output() {
         let s = Secret::new("glpat-abc");
         assert_eq!(format!("{s}"), "***");
         assert_eq!(format!("{s:?}"), "Secret(***)");

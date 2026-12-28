@@ -1,6 +1,6 @@
 # SCENARIO-0005: Remove artifacts and packages
 
-- Test: `remove_artifacts_and_packages` in `tests/e2e.rs`
+- Test: `old_artifacts_and_packages_are_removed` in `tests/e2e.rs`
 
 ## Given
 

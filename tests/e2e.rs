@@ -5,7 +5,7 @@
 //! GLED_E2E=1 cargo test --test e2e -- --ignored --test-threads=1
 //! ```
 
-mod common;
+mod harness;
 
 use std::path::PathBuf;
 
@@ -53,7 +53,7 @@ fn e2e_env() -> Option<(String, String)> {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn auth_login_and_status() {
+fn login_stores_a_working_token() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
@@ -63,7 +63,7 @@ fn auth_login_and_status() {
     let ws = tmp.path().join("ws");
     gled::workspace::create(&ws, gled::workspace::Kind::Project).unwrap();
 
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["auth", "login", "--url", &url, "--token-stdin"])
@@ -76,7 +76,7 @@ fn auth_login_and_status() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["--json", "auth", "status"])
@@ -102,7 +102,7 @@ fn auth_login_and_status() {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn init_group_and_project() {
+fn groups_and_projects_are_initialized() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
@@ -110,7 +110,7 @@ fn init_group_and_project() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| {
-        let out = common::gled(&cfg)
+        let out = harness::gled(&cfg)
             .arg("-C")
             .arg(tmp.path())
             .arg("--no-input")
@@ -162,7 +162,7 @@ fn init_group_and_project() {
     ]);
     assert_eq!(v["entity"], "gled-e2e/web");
 
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(tmp.path().join("grp/web"))
         .args(["--json", "doctor"])
@@ -200,14 +200,14 @@ fn api(
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn init_with_pull_and_incremental_comment_detection() {
+fn incremental_pull_finds_late_comments() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
     let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(tmp.path())
         .args([
@@ -236,7 +236,7 @@ fn init_with_pull_and_incremental_comment_detection() {
     let db = tmp.path().join("grp/web/.gled/gled.db");
     let count = |sql: &str| -> i64 {
         let s = gled::store::Store::open(&db).unwrap();
-        s.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+        s.connection().query_row(sql, [], |r| r.get(0)).unwrap()
     };
     assert!(count("SELECT COUNT(*) FROM merge_requests") >= 4);
     assert!(count("SELECT COUNT(*) FROM issues") >= 3);
@@ -258,7 +258,7 @@ fn init_with_pull_and_incremental_comment_detection() {
     assert!(web.join("wiki/home.md").is_file());
     assert!(web.join("labels.yaml").is_file());
 
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(&web)
         .args(["--json", "status", "--exit-code"])
@@ -293,7 +293,7 @@ fn init_with_pull_and_incremental_comment_detection() {
         Some(serde_json::json!({"body": marker})),
     );
     assert!(note["id"].is_i64(), "{note}");
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(tmp.path().join("grp/web"))
         .args(["--json", "pull"])
@@ -306,7 +306,7 @@ fn init_with_pull_and_incremental_comment_detection() {
     );
     let s = gled::store::Store::open(&db).unwrap();
     let found: i64 = s
-        .conn()
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM notes WHERE body = ?1",
             [&marker],
@@ -321,7 +321,7 @@ fn init_with_pull_and_incremental_comment_detection() {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn push_round_trip() {
+fn pushed_edits_reach_the_server_and_can_be_undone() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
@@ -330,7 +330,7 @@ fn push_round_trip() {
     let cfg = tmp.path().join("cfg");
     let tag = format!("e2e{}", std::process::id());
     let run = |dir: &std::path::Path, args: &[&str]| -> (Option<i32>, String) {
-        let out = common::gled(&cfg)
+        let out = harness::gled(&cfg)
             .arg("-C")
             .arg(dir)
             .arg("--no-input")
@@ -479,7 +479,7 @@ fn push_round_trip() {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn remove_artifacts_and_packages() {
+fn old_artifacts_and_packages_are_removed() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
@@ -547,7 +547,7 @@ fn remove_artifacts_and_packages() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| -> (Option<i32>, String) {
-        let out = common::gled(&cfg)
+        let out = harness::gled(&cfg)
             .arg("-C")
             .arg(tmp.path())
             .arg("--no-input")
@@ -683,7 +683,7 @@ fn remove_artifacts_and_packages() {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn actions_logs_and_git() {
+fn actions_logs_and_checkout_work() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
@@ -691,7 +691,7 @@ fn actions_logs_and_git() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| -> (Option<i32>, String) {
-        let out = common::gled(&cfg)
+        let out = harness::gled(&cfg)
             .arg("-C")
             .arg(tmp.path())
             .arg("--no-input")
@@ -817,7 +817,7 @@ fn follow_sees_a_pipeline_finish() {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn follow_websocket_wakes_up() {
+fn websocket_messages_wake_follow_up() {
     follow_pipeline(&["--interval", "60s", "--websocket"], 45);
 }
 
@@ -830,7 +830,7 @@ fn follow_pipeline(extra: &[&str], limit: u64) {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| -> (Option<i32>, String) {
-        let out = common::gled(&cfg)
+        let out = harness::gled(&cfg)
             .arg("-C")
             .arg(tmp.path())
             .arg("--no-input")
@@ -930,7 +930,7 @@ fn follow_pipeline(extra: &[&str], limit: u64) {
 
 #[test]
 #[ignore = "needs the e2e GitLab container (GLED_E2E=1)"]
-fn list_local_matches_remote() {
+fn local_and_remote_listings_match() {
     let Some((url, token)) = e2e_env() else {
         return;
     };
@@ -938,7 +938,7 @@ fn list_local_matches_remote() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let run = |args: &[&str]| -> (Option<i32>, String) {
-        let out = common::gled(&cfg)
+        let out = harness::gled(&cfg)
             .arg("-C")
             .arg(tmp.path())
             .arg("--no-input")

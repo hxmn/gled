@@ -67,7 +67,7 @@ impl GlobalFile {
     }
 
     /// Set `key` to a canonical value, using a native TOML type where natural.
-    pub fn set(&mut self, key: &str, value: &str, ty: Type) {
+    pub fn set(&mut self, key: &str, value: &str, value_type: Type) {
         let mut parts: Vec<&str> = key.split('.').collect();
         let leaf = parts.pop().unwrap_or(key);
         let mut table = self.doc.as_table_mut();
@@ -84,7 +84,7 @@ impl GlobalFile {
             }
             table = entry.as_table_mut().expect("just ensured a table");
         }
-        let v: Value = match ty {
+        let v: Value = match value_type {
             Type::Bool => Value::from(value == "true"),
             Type::Int { .. } => value
                 .parse::<i64>()
@@ -160,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_keeps_comments_and_uses_dotted_keys() {
+    fn saving_keeps_comments_and_uses_dotted_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         fs::write(&path, "# my settings\napi.concurrency = 4 # tuned\n").unwrap();

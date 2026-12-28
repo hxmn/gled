@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Args;
 use serde::Serialize;
 
-use super::Ctx;
+use super::CommandContext;
 use super::auth::verify;
 use crate::api::{ApiError, Request};
 use crate::auth::{self, Backend};
@@ -50,20 +50,20 @@ fn check(name: &'static str, status: Status, detail: impl Into<String>) -> Check
 }
 
 impl Check {
-    fn hint(mut self, h: impl Into<String>) -> Self {
-        self.hint = Some(h.into());
+    fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 }
 
-pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
+pub fn run(cx: &CommandContext, args: DoctorArgs) -> Result<Exit> {
     let mut checks = vec![check(
         "gled",
         Status::Ok,
         format!("version {}", crate::meta::VERSION),
     )];
 
-    let chain = match workspace::discover(&ctx.cwd) {
+    let chain = match workspace::discover(&cx.current_dir) {
         Ok(Some(chain)) => {
             checks.push(workspace_check(&chain));
             Some(chain)
@@ -100,7 +100,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         }
         Err(e) => {
             checks.push(check("config", Status::Fail, e.to_string()));
-            return finish(ctx, checks);
+            return finish(cx, checks);
         }
     };
 
@@ -150,14 +150,14 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
                 check("instance", Status::Fail, e.to_string())
                     .hint("pass --url or run `gled init`"),
             );
-            return finish(ctx, checks);
+            return finish(cx, checks);
         }
     };
 
     let probe = session::client(&cfg, &target, Secret::new("gled-doctor-probe"))
         .map_err(anyhow::Error::from)
         .and_then(|c| {
-            ctx.block_on(async move { c.send(&Request::get("version")).await })
+            cx.block_on(async move { c.send(&Request::get("version")).await })
                 .map(|_| ())
                 .or_else(|e| match e {
                     ApiError::Unauthorized { .. } | ApiError::Forbidden { .. } => Ok(()),
@@ -176,7 +176,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         )),
         Err(e) => {
             checks.push(check("connection", Status::Fail, format!("{e:#}")));
-            return finish(ctx, checks);
+            return finish(cx, checks);
         }
     }
 
@@ -203,7 +203,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
     };
 
     if let Some(cred) = cred {
-        match ctx.block_on(verify(&cfg, &target, cred.token)) {
+        match cx.block_on(verify(&cfg, &target, cred.token)) {
             Ok(v) => {
                 checks.push(check(
                     "gitlab",
@@ -265,7 +265,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         c.iter().any(|w| {
             w.store()
                 .ok()
-                .and_then(|s| s.cred_get(&target.host).ok().flatten())
+                .and_then(|s| s.credentials(&target.host).ok().flatten())
                 .is_some_and(|r| r.backend == Backend::Keyring.as_str())
         })
     });
@@ -283,7 +283,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> Result<Exit> {
         )),
     }
 
-    finish(ctx, checks)
+    finish(cx, checks)
 }
 
 fn workspace_check(chain: &Chain) -> Check {
@@ -320,17 +320,17 @@ fn workspace_check(chain: &Chain) -> Check {
     check("workspace", Status::Ok, detail)
 }
 
-fn mask_userinfo(v: &str) -> String {
-    match (v.find("://"), v.rfind('@')) {
-        (Some(s), Some(at)) if at > s => format!("{}***{}", &v[..s + 3], &v[at..]),
-        _ => v.to_string(),
+fn mask_userinfo(url: &str) -> String {
+    match (url.find("://"), url.rfind('@')) {
+        (Some(s), Some(at)) if at > s => format!("{}***{}", &url[..s + 3], &url[at..]),
+        _ => url.to_string(),
     }
 }
 
-fn finish(ctx: &Ctx, checks: Vec<Check>) -> Result<Exit> {
+fn finish(cx: &CommandContext, checks: Vec<Check>) -> Result<Exit> {
     let failed = checks.iter().any(|c| c.status == Status::Fail);
-    if ctx.out.json {
-        ctx.out.json(&checks)?;
+    if cx.out.json {
+        cx.out.json(&checks)?;
     } else {
         let rows: Vec<Vec<String>> = checks
             .iter()
@@ -348,8 +348,7 @@ fn finish(ctx: &Ctx, checks: Vec<Check>) -> Result<Exit> {
                 vec![status.to_string(), c.name.to_string(), detail]
             })
             .collect();
-        ctx.out
-            .text(&table(&["STATUS", "CHECK", "DETAIL"], &rows))?;
+        cx.out.text(&table(&["STATUS", "CHECK", "DETAIL"], &rows))?;
     }
     Ok(if failed { Exit::Error } else { Exit::Ok })
 }

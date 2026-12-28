@@ -43,11 +43,11 @@ impl RetryPolicy {
 
     /// Should a transport error be retried? Non-idempotent requests are retried only when the
     /// connection was never established (the request cannot have been processed).
-    pub fn retry_transport(&self, method: &Method, err: &reqwest::Error) -> bool {
-        if err.is_connect() {
+    pub fn retry_transport(&self, method: &Method, error: &reqwest::Error) -> bool {
+        if error.is_connect() {
             return true;
         }
-        is_idempotent(method) && (err.is_timeout() || err.is_request())
+        is_idempotent(method) && (error.is_timeout() || error.is_request())
     }
 
     /// Delay before attempt `attempt + 1` (attempt starts at 1), honoring `Retry-After` and
@@ -90,8 +90,8 @@ fn server_delay(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     Some(at.duration_since(now).unwrap_or(Duration::ZERO))
 }
 
-fn httpdate_parse(s: &str) -> Result<SystemTime, ()> {
-    let parts: Vec<&str> = s.split_whitespace().collect();
+fn httpdate_parse(text: &str) -> Result<SystemTime, ()> {
+    let parts: Vec<&str> = text.split_whitespace().collect();
     let [_, day, mon, year, time, "GMT"] = parts.as_slice() else {
         return Err(());
     };
@@ -133,16 +133,16 @@ mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
 
-    fn at(secs: u64) -> SystemTime {
+    fn time_at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
     }
 
     #[test]
-    fn retry_after_seconds_and_date() {
+    fn retry_after_accepts_seconds_and_dates() {
         let p = RetryPolicy::default();
         let mut h = HeaderMap::new();
         h.insert("retry-after", HeaderValue::from_static("7"));
-        assert_eq!(p.delay(1, Some(&h), at(1000)), Duration::from_secs(7));
+        assert_eq!(p.delay(1, Some(&h), time_at(1000)), Duration::from_secs(7));
 
         let mut h = HeaderMap::new();
         h.insert(
@@ -150,32 +150,32 @@ mod tests {
             HeaderValue::from_static("Sun, 06 Nov 1994 08:49:37 GMT"),
         );
         assert_eq!(
-            p.delay(1, Some(&h), at(784_111_777 - 3)),
+            p.delay(1, Some(&h), time_at(784_111_777 - 3)),
             Duration::from_secs(3)
         );
     }
 
     #[test]
-    fn ratelimit_reset() {
+    fn rate_limit_reset_sets_the_delay() {
         let p = RetryPolicy::default();
         let mut h = HeaderMap::new();
         h.insert("ratelimit-reset", HeaderValue::from_static("1010"));
-        assert_eq!(p.delay(1, Some(&h), at(1000)), Duration::from_secs(10));
+        assert_eq!(p.delay(1, Some(&h), time_at(1000)), Duration::from_secs(10));
     }
 
     #[test]
-    fn exponential_with_cap_and_jitter() {
+    fn delay_grows_exponentially_up_to_the_cap() {
         let p = RetryPolicy::default();
-        let d1 = p.delay(1, None, at(0));
-        let d3 = p.delay(3, None, at(0));
-        let d10 = p.delay(10, None, at(0));
+        let d1 = p.delay(1, None, time_at(0));
+        let d3 = p.delay(3, None, time_at(0));
+        let d10 = p.delay(10, None, time_at(0));
         assert!(d1 >= Duration::from_secs(1) && d1 <= Duration::from_millis(1250));
         assert!(d3 >= Duration::from_secs(4) && d3 <= Duration::from_secs(5));
         assert!(d10 >= Duration::from_secs(30) && d10 <= Duration::from_millis(37_500));
     }
 
     #[test]
-    fn status_rules() {
+    fn only_safe_statuses_are_retried() {
         let p = RetryPolicy::default();
         assert!(p.retry_status(&Method::GET, StatusCode::SERVICE_UNAVAILABLE));
         assert!(!p.retry_status(&Method::POST, StatusCode::SERVICE_UNAVAILABLE));

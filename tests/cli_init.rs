@@ -1,6 +1,6 @@
 //! `gled init` and `gled doctor` against a mock GitLab (PLAN-0005).
 
-mod common;
+mod harness;
 
 use gled::store::Store;
 use predicates::prelude::*;
@@ -19,7 +19,7 @@ fn project(id: u64, full: &str, archived: bool) -> Value {
 }
 
 async fn server() -> MockServer {
-    common::mock_gitlab_with(|s| {
+    harness::mock_gitlab_with(|s| {
         Box::pin(async move {
             Mock::given(method("GET"))
                 .and(path("/api/v4/projects/acme%2Fapi"))
@@ -89,29 +89,29 @@ async fn server() -> MockServer {
     .await
 }
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
 }
-impl T {
+impl Harness {
     fn new() -> Self {
         Self {
-            tmp: tempfile::tempdir().unwrap(),
+            tempdir: tempfile::tempdir().unwrap(),
         }
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
-        c.arg("-C").arg(self.tmp.path()).arg("--no-input");
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
+        c.arg("-C").arg(self.tempdir.path()).arg("--no-input");
         c
     }
-    fn p(&self, rel: &str) -> std::path::PathBuf {
-        self.tmp.path().join(rel)
+    fn path(&self, relative: &str) -> std::path::PathBuf {
+        self.tempdir.path().join(relative)
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn init_project_by_path() {
+async fn project_is_initialized_by_path() {
     let s = server().await;
-    let t = T::new();
+    let t = Harness::new();
     t.gled()
         .args([
             "init",
@@ -129,11 +129,11 @@ async fn init_project_by_path() {
         .stdout(predicate::str::contains(
             "Initialized project workspace for acme/api",
         ));
-    let st = Store::open(&t.p("api/.gled/gled.db")).unwrap();
-    assert_eq!(st.meta_get("kind").unwrap().as_deref(), Some("project"));
-    assert_eq!(st.meta_get("project_id").unwrap().as_deref(), Some("10"));
+    let st = Store::open(&t.path("api/.gled/gled.db")).unwrap();
+    assert_eq!(st.meta("kind").unwrap().as_deref(), Some("project"));
+    assert_eq!(st.meta("project_id").unwrap().as_deref(), Some("10"));
     assert_eq!(
-        st.meta_get("base_url").unwrap().as_deref(),
+        st.meta("base_url").unwrap().as_deref(),
         Some(s.uri().as_str())
     );
     assert_eq!(
@@ -141,7 +141,7 @@ async fn init_project_by_path() {
         "acme/api"
     );
     let host = format!("127.0.0.1:{}", s.address().port());
-    let cred = st.cred_get(&host).unwrap().unwrap();
+    let cred = st.credentials(&host).unwrap().unwrap();
     assert_eq!(cred.backend, "db");
     assert_eq!(cred.token.as_deref(), Some("glpat-good"));
     assert_eq!(cred.username.as_deref(), Some("root"));
@@ -164,16 +164,16 @@ async fn init_project_by_path() {
 
     t.gled()
         .arg("-C")
-        .arg(t.p("api"))
+        .arg(t.path("api"))
         .args(["auth", "status"])
         .assert()
         .success();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn init_by_search() {
+async fn project_is_found_by_search() {
     let s = server().await;
-    let t = T::new();
+    let t = Harness::new();
     t.gled()
         .args([
             "init",
@@ -189,7 +189,7 @@ async fn init_by_search() {
         .env("MY_TOKEN", "glpat-good")
         .assert()
         .success();
-    assert!(t.p("one/.gled/gled.db").is_file());
+    assert!(t.path("one/.gled/gled.db").is_file());
     t.gled()
         .args([
             "init",
@@ -207,13 +207,13 @@ async fn init_by_search() {
         .code(2)
         .stderr(predicate::str::contains("2 projects match"))
         .stderr(predicate::str::contains("acme/app"));
-    assert!(!t.p("two/.gled").exists());
+    assert!(!t.path("two/.gled").exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn init_group_recursive_with_filters_and_nested_init() {
+async fn group_init_is_recursive_and_filtered() {
     let s = server().await;
-    let t = T::new();
+    let t = Harness::new();
     let out = t
         .gled()
         .args([
@@ -249,24 +249,29 @@ async fn init_group_recursive_with_filters_and_nested_init() {
     assert_eq!(v["skipped"][0]["path"], "acme/backend/legacy-auth");
 
     let host = format!("127.0.0.1:{}", s.address().port());
-    let child = Store::open(&t.p("acme/backend/worker/.gled/gled.db")).unwrap();
-    assert_eq!(child.cred_get(&host).unwrap().unwrap().backend, "inherit");
-    assert_eq!(child.cred_get(&host).unwrap().unwrap().token, None);
-    let root = Store::open(&t.p("acme/.gled/gled.db")).unwrap();
-    assert_eq!(root.meta_get("kind").unwrap().as_deref(), Some("group"));
+    let child = Store::open(&t.path("acme/backend/worker/.gled/gled.db")).unwrap();
+    assert_eq!(
+        child.credentials(&host).unwrap().unwrap().backend,
+        "inherit"
+    );
+    assert_eq!(child.credentials(&host).unwrap().unwrap().token, None);
+    let root = Store::open(&t.path("acme/.gled/gled.db")).unwrap();
+    assert_eq!(root.meta("kind").unwrap().as_deref(), Some("group"));
     assert_eq!(root.index_list().unwrap().len(), 2);
 
     t.gled()
         .arg("-C")
-        .arg(t.p("acme/backend/worker"))
+        .arg(t.path("acme/backend/worker"))
         .args(["auth", "status"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(t.p("acme").display().to_string()));
+        .stdout(predicate::str::contains(
+            t.path("acme").display().to_string(),
+        ));
 
     t.gled()
         .arg("-C")
-        .arg(t.p("acme"))
+        .arg(t.path("acme"))
         .args(["init", "--no-pull", "other", "--project", "acme/other"])
         .assert()
         .success()
@@ -274,7 +279,7 @@ async fn init_group_recursive_with_filters_and_nested_init() {
 
     t.gled()
         .arg("-C")
-        .arg(t.p("acme/api"))
+        .arg(t.path("acme/api"))
         .args(["init", "--no-pull", "x", "--project", "acme/other"])
         .assert()
         .code(2)
@@ -282,9 +287,9 @@ async fn init_group_recursive_with_filters_and_nested_init() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn init_instance_mirrors_full_paths() {
+async fn instance_init_mirrors_full_paths() {
     let s = server().await;
-    let t = T::new();
+    let t = Harness::new();
     t.gled()
         .args([
             "init",
@@ -298,13 +303,13 @@ async fn init_instance_mirrors_full_paths() {
         .write_stdin("glpat-good\n")
         .assert()
         .success();
-    assert!(t.p("inst/acme/api/.gled/gled.db").is_file());
-    assert!(t.p("inst/root/dotfiles/.gled/gled.db").is_file());
+    assert!(t.path("inst/acme/api/.gled/gled.db").is_file());
+    assert!(t.path("inst/root/dotfiles/.gled/gled.db").is_file());
 }
 
 #[test]
 fn init_without_inputs_names_the_flags() {
-    let t = T::new();
+    let t = Harness::new();
     t.gled()
         .args(["init", "--no-pull", "x"])
         .assert()
@@ -315,7 +320,7 @@ fn init_without_inputs_names_the_flags() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn doctor_reports_bad_token() {
     let s = server().await;
-    let t = T::new();
+    let t = Harness::new();
     let out = t
         .gled()
         .env("GLED_TOKEN", "glpat-bad")

@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::endpoints::data as ep;
+use crate::api::endpoints::read as ep;
 use crate::api::{Client, Request};
 use crate::changes::{self, Change, ListChange};
 use crate::doc::{self, Document, lists, wiki};
 use crate::files::hash;
-use crate::merge::{doc_has_conflicts, has_markers};
-use crate::store::{DocRow, Store, StoreError};
+use crate::merge::{has_conflict_blocks, has_markers};
+use crate::store::{DocumentRow, Store, StoreError};
 
 /// One line of `gled status`.
 #[derive(Debug, Clone, Serialize)]
@@ -41,7 +41,7 @@ impl Entry {
     }
 }
 
-fn doc_kind(kind: &str) -> Option<doc::Kind> {
+fn document_kind(kind: &str) -> Option<doc::Kind> {
     match kind {
         "mr" => Some(doc::Kind::Mr),
         "issue" => Some(doc::Kind::Issue),
@@ -50,7 +50,7 @@ fn doc_kind(kind: &str) -> Option<doc::Kind> {
 }
 
 /// Status of one tracked file, or `None` if it is clean.
-pub fn tracked_entry(root: &Path, row: &DocRow, me: Option<&str>) -> Option<Entry> {
+pub fn tracked_entry(root: &Path, row: &DocumentRow, me: Option<&str>) -> Option<Entry> {
     let path = root.join(&row.path);
     let text = match fs::read_to_string(&path) {
         Ok(t) => t,
@@ -70,13 +70,13 @@ pub fn tracked_entry(root: &Path, row: &DocRow, me: Option<&str>) -> Option<Entr
     }
     match row.kind.as_str() {
         "mr" | "issue" => {
-            let kind = doc_kind(&row.kind)?;
+            let kind = document_kind(&row.kind)?;
             let local = match doc::parse(kind, &text) {
                 Ok(d) => d,
                 Err(e) => return Some(Entry::new(&row.path, '!', &row.kind, e.to_string())),
             };
             let base: Document = serde_json::from_str(&row.base).ok()?;
-            if doc_has_conflicts(&local) {
+            if has_conflict_blocks(&local) {
                 let mut what: Vec<String> = local
                     .conflicts
                     .as_ref()
@@ -100,7 +100,7 @@ pub fn tracked_entry(root: &Path, row: &DocRow, me: Option<&str>) -> Option<Entr
                     format!("conflicts: {}", what.join(", ")),
                 ));
             }
-            let ch = changes::doc_changes(&base, &local, me);
+            let ch = changes::document_changes(&base, &local, me);
             if ch.is_empty() {
                 return None;
             }
@@ -150,7 +150,7 @@ pub fn tracked_entry(root: &Path, row: &DocRow, me: Option<&str>) -> Option<Entr
     }
 }
 
-fn files_under(root: &Path, rel: &str) -> Vec<PathBuf> {
+fn files_under(root: &Path, relative: &str) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         for e in rd.flatten() {
@@ -163,14 +163,14 @@ fn files_under(root: &Path, rel: &str) -> Vec<PathBuf> {
         }
     }
     let mut out = Vec::new();
-    walk(&root.join(rel), &mut out);
+    walk(&root.join(relative), &mut out);
     out.sort();
     out
 }
 
-fn rel(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root)
-        .unwrap_or(p)
+fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
 }
@@ -183,7 +183,7 @@ pub fn untracked_entries(root: &Path, store: &Store) -> Result<Vec<Entry>, Store
             if p.extension().and_then(|e| e.to_str()) != Some("md") {
                 continue;
             }
-            let r = rel(root, &p);
+            let r = relative_path(root, &p);
             let k = if kind == doc::Kind::Mr { "mr" } else { "issue" };
             match fs::read_to_string(&p)
                 .map_err(|e| e.to_string())
@@ -202,8 +202,8 @@ pub fn untracked_entries(root: &Path, store: &Store) -> Result<Vec<Entry>, Store
         }
     }
     for p in files_under(root, "wiki") {
-        let r = rel(root, &p);
-        if store.doc_by_path(&r)?.is_some() {
+        let r = relative_path(root, &p);
+        if store.document_by_path(&r)?.is_some() {
             continue;
         }
         match wiki::slug_for(Path::new(&r)) {
@@ -231,7 +231,7 @@ pub fn local_status(
     me: Option<&str>,
 ) -> Result<Vec<Entry>, StoreError> {
     let mut out: Vec<Entry> = store
-        .doc_all()?
+        .documents()?
         .iter()
         .filter_map(|row| tracked_entry(root, row, me))
         .collect();
@@ -272,7 +272,7 @@ pub struct Known {
 impl Known {
     pub fn load(store: &Store) -> Result<Self, StoreError> {
         let map = |sql: &str| -> Result<std::collections::BTreeMap<i64, String>, StoreError> {
-            let mut st = store.conn().prepare(sql)?;
+            let mut st = store.connection().prepare(sql)?;
             let rows = st.query_map([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -281,7 +281,7 @@ impl Known {
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         };
-        let mut st = store.conn().prepare("SELECT id FROM notes")?;
+        let mut st = store.connection().prepare("SELECT id FROM notes")?;
         let note_ids = st
             .query_map([], |r| r.get::<_, i64>(0))?
             .collect::<rusqlite::Result<_>>()?;
@@ -296,11 +296,11 @@ impl Known {
 
 async fn count_new(
     client: &Client,
-    req: Request,
+    request: Request,
     key: &str,
     known: &std::collections::BTreeMap<i64, String>,
 ) -> crate::api::Result<(u64, bool)> {
-    let resp = client.send(&req.query("per_page", 100)).await?;
+    let resp = client.send(&request.query("per_page", 100)).await?;
     let items = resp.body.as_array().cloned().unwrap_or_default();
     let capped = items.len() >= 100;
     let n = items
@@ -320,17 +320,17 @@ async fn count_new(
 /// Ask GitLab what changed since the watermarks, ignoring what the database already has.
 pub async fn remote_status(
     client: &Client,
-    pid: u64,
-    wm_mrs: Option<String>,
-    wm_issues: Option<String>,
-    wm_pipelines: Option<String>,
+    project_id: u64,
+    mrs_watermark: Option<String>,
+    issues_watermark: Option<String>,
+    pipelines_watermark: Option<String>,
     known: &Known,
 ) -> crate::api::Result<RemoteStatus> {
     let mut st = RemoteStatus::default();
-    if let Some(w) = &wm_mrs {
+    if let Some(w) = &mrs_watermark {
         let (n, c) = count_new(
             client,
-            ep::merge_requests(pid, "all", Some(w)),
+            ep::merge_requests(project_id, "all", Some(w)),
             "iid",
             &known.mrs,
         )
@@ -338,10 +338,10 @@ pub async fn remote_status(
         st.merge_requests = n;
         st.capped |= c;
     }
-    if let Some(w) = &wm_issues {
+    if let Some(w) = &issues_watermark {
         let (n, c) = count_new(
             client,
-            ep::issues(pid, "all", Some(w)),
+            ep::issues(project_id, "all", Some(w)),
             "iid",
             &known.issues,
         )
@@ -349,10 +349,10 @@ pub async fn remote_status(
         st.issues = n;
         st.capped |= c;
     }
-    if let Some(w) = &wm_pipelines {
+    if let Some(w) = &pipelines_watermark {
         let (n, c) = count_new(
             client,
-            ep::pipelines(pid, Some(w), false),
+            ep::pipelines(project_id, Some(w), false),
             "id",
             &known.pipelines,
         )
@@ -361,12 +361,12 @@ pub async fn remote_status(
         st.capped |= c;
     }
     // Comments do not bump `updated_at`, so new ones are counted from events (ADR-0015).
-    let earliest = crate::sync::earlier(wm_mrs.clone(), wm_issues.clone());
+    let earliest = crate::sync::earlier(mrs_watermark.clone(), issues_watermark.clone());
     if let Some(w) = earliest
         && let Some(day) = crate::sync::day_before(&w)
     {
         let events = client
-            .send(&ep::comment_events(pid, &day).query("per_page", 100))
+            .send(&ep::comment_events(project_id, &day).query("per_page", 100))
             .await?
             .body;
         st.comments = events

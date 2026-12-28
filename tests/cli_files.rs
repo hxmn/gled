@@ -1,6 +1,6 @@
 //! Materialized files after `gled pull` (PLAN-0007).
 
-mod common;
+mod harness;
 
 use std::path::{Path, PathBuf};
 
@@ -8,25 +8,28 @@ use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
     server: MockServer,
 }
 
-impl T {
+impl Harness {
     async fn new() -> Self {
         let server = MockServer::start().await;
-        common::mount_fixtures(&server).await;
+        harness::mount_fixtures(&server).await;
         let tmp = tempfile::tempdir().unwrap();
-        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
-        Self { tmp, server }
+        harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        Self {
+            tempdir: tmp,
+            server,
+        }
     }
-    fn ws(&self) -> PathBuf {
-        self.tmp.path().join("web")
+    fn workspace(&self) -> PathBuf {
+        self.tempdir.path().join("web")
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
-        c.arg("-C").arg(self.ws()).arg("--no-input");
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
+        c.arg("-C").arg(self.workspace()).arg("--no-input");
         c
     }
     fn pull(&self, extra: &[&str]) -> Value {
@@ -44,12 +47,13 @@ impl T {
         );
         serde_json::from_slice(&out.stdout).unwrap()
     }
-    fn read(&self, rel: &str) -> String {
-        std::fs::read_to_string(self.ws().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    fn read(&self, relative: &str) -> String {
+        std::fs::read_to_string(self.workspace().join(relative))
+            .unwrap_or_else(|e| panic!("{relative}: {e}"))
     }
     async fn serve_mrs(&self, edit: impl Fn(&mut Vec<Value>)) {
         let mut mrs: Vec<Value> =
-            serde_json::from_value(common::fixture("merge_requests.json")).unwrap();
+            serde_json::from_value(harness::fixture("merge_requests.json")).unwrap();
         edit(&mut mrs);
         Mock::given(method("GET"))
             .and(path("/api/v4/projects/1/merge_requests"))
@@ -99,10 +103,10 @@ fn files_detail(report: &Value) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pull_writes_the_tree_and_files_parse_back() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.pull(&[]);
     assert_eq!(
-        tree(&t.ws()),
+        tree(&t.workspace()),
         [
             "issues/closed/2-update-docs.md",
             "issues/open/1-crash-on-start.md",
@@ -145,14 +149,14 @@ async fn pull_writes_the_tree_and_files_parse_back() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn local_edits_are_merged_and_state_changes_move_files() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.pull(&[]);
     let edited_path = "mrs/active/1-add-login-page.md";
     let edited = t.read(edited_path).replace(
         "Implements the login page.",
         "Implements the login page, v2.",
     );
-    std::fs::write(t.ws().join(edited_path), &edited).unwrap();
+    std::fs::write(t.workspace().join(edited_path), &edited).unwrap();
 
     let report = t.pull(&[]);
     assert_eq!(t.read(edited_path), edited);
@@ -189,29 +193,41 @@ async fn local_edits_are_merged_and_state_changes_move_files() {
         report["files"]["merged"],
         serde_json::json!(["mrs/active/1-add-login-page.md"])
     );
-    assert!(t.ws().join(".gled/backups").is_dir());
-    assert!(!t.ws().join("mrs/active/2-rework-settings.md").exists());
+    assert!(t.workspace().join(".gled/backups").is_dir());
+    assert!(
+        !t.workspace()
+            .join("mrs/active/2-rework-settings.md")
+            .exists()
+    );
     assert!(
         t.read("mrs/closed/2-rework-settings.md")
             .contains("state: closed")
     );
-    assert!(!tree(&t.ws()).iter().any(|p| p.contains("remote")));
+    assert!(!tree(&t.workspace()).iter().any(|p| p.contains("remote")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleted_on_server_removes_unmodified_files() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.pull(&[]);
-    assert!(t.ws().join("mrs/closed/3-abandoned-idea.md").exists());
+    assert!(
+        t.workspace()
+            .join("mrs/closed/3-abandoned-idea.md")
+            .exists()
+    );
     t.serve_mrs(|mrs| mrs.retain(|m| m["iid"] != 3)).await;
     let report = t.pull(&["--full"]);
     assert!(files_detail(&report).contains("1 removed"), "{report:#}");
-    assert!(!t.ws().join("mrs/closed/3-abandoned-idea.md").exists());
+    assert!(
+        !t.workspace()
+            .join("mrs/closed/3-abandoned-idea.md")
+            .exists()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn scaffolds_for_new_items() {
-    let t = T::new().await;
+async fn new_creates_scaffolds_that_pull_keeps() {
+    let t = Harness::new().await;
     t.pull(&[]);
     t.gled()
         .args(["mr", "new", "Add dark mode", "--source", "feat/dark"])
@@ -237,5 +253,5 @@ async fn scaffolds_for_new_items() {
     assert_eq!(d.title, "Broken link");
 
     t.pull(&[]);
-    assert!(t.ws().join("issues/new/broken-link.md").exists());
+    assert!(t.workspace().join("issues/new/broken-link.md").exists());
 }

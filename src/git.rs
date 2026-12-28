@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_queries() {
+    fn queries_read_the_repository() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
         git(d, &["init", "-q", "-b", "main"]);

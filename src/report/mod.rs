@@ -44,8 +44,8 @@ impl Table {
     }
 }
 
-fn to_json(v: ValueRef<'_>) -> Value {
-    match v {
+fn to_json(value: ValueRef<'_>) -> Value {
+    match value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(i) => Value::from(i),
         ValueRef::Real(f) => serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number),
@@ -61,7 +61,7 @@ pub fn query(
     sql: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<Table> {
-    let mut stmt = store.conn().prepare(sql)?;
+    let mut stmt = store.connection().prepare(sql)?;
     let columns: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
     let n = columns.len();
     let mut rows = stmt.query(params)?;
@@ -80,8 +80,8 @@ pub fn query(
     })
 }
 
-pub fn cell(v: &Value) -> String {
-    match v {
+pub fn cell(value: &Value) -> String {
+    match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
         Value::Number(n) => {
@@ -119,11 +119,11 @@ pub fn render_text(tables: &[Table]) -> String {
     out.join("\n").trim_end().to_string()
 }
 
-fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
+fn csv_field(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
     } else {
-        s.to_string()
+        text.to_string()
     }
 }
 
@@ -184,8 +184,8 @@ pub fn render_json(tables: &[Table]) -> Value {
     Value::Object(m)
 }
 
-/// Percentile (nearest-rank on sorted values), `p` in 0..=100.
-pub fn percentile(values: &[f64], p: f64) -> Option<f64> {
+/// Percentile (nearest-rank on sorted values), `percent` in 0..=100.
+pub fn percentile(values: &[f64], percent: f64) -> Option<f64> {
     if values.is_empty() {
         return None;
     }
@@ -194,7 +194,7 @@ pub fn percentile(values: &[f64], p: f64) -> Option<f64> {
         return None;
     }
     v.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
-    let rank = ((p / 100.0) * (v.len() as f64)).ceil().max(1.0) as usize;
+    let rank = ((percent / 100.0) * (v.len() as f64)).ceil().max(1.0) as usize;
     Some(v[rank.min(v.len()) - 1])
 }
 
@@ -212,8 +212,9 @@ pub fn median(values: &[f64]) -> Option<f64> {
     })
 }
 
-pub fn num(v: Option<f64>) -> Value {
-    v.and_then(|x| serde_json::Number::from_f64((x * 100.0).round() / 100.0))
+pub fn number(value: Option<f64>) -> Value {
+    value
+        .and_then(|x| serde_json::Number::from_f64((x * 100.0).round() / 100.0))
         .map_or(Value::Null, Value::Number)
 }
 
@@ -222,7 +223,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn percentiles() {
+    fn percentiles_and_medians_are_exact() {
         let v = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
         assert_eq!(median(&v), Some(5.5));
         assert_eq!(percentile(&v, 90.0), Some(9.0));
@@ -232,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn csv_quoting_and_cells() {
+    fn csv_quotes_only_where_needed() {
         let mut t = Table::new("x", &["a", "b"]);
         t.rows
             .push(vec![Value::from("x, y"), Value::from("say \"hi\"")]);
@@ -243,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn json_shapes() {
+    fn one_unnamed_table_is_an_array_and_named_ones_an_object() {
         let mut t = Table::new("", &["a"]);
         t.rows.push(vec![Value::from(1)]);
         assert_eq!(

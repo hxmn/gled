@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::store::StoreError;
 use crate::workspace::Chain;
 use global::{GlobalError, GlobalFile};
-use registry::{KEYS, KeyDef};
+use registry::{ConfigKey, KEYS};
 
 /// Where a resolved value came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -82,7 +82,7 @@ impl Config {
         if let Some(chain) = chain {
             for (i, ws) in chain.iter().enumerate() {
                 let store = crate::store::Store::open(&ws.db_path())?;
-                let values = store.config_all()?.into_iter().collect();
+                let values = store.config_values()?.into_iter().collect();
                 let source = if i == 0 {
                     Source::Workspace {
                         path: ws.root.clone(),
@@ -230,13 +230,13 @@ pub fn env_layers(get: impl Fn(&str) -> Option<String>) -> Result<Vec<Layer>, Co
 pub fn validate_for_set(
     key: &str,
     raw: &str,
-    cwd: &Path,
-) -> Result<(&'static KeyDef, String), String> {
+    current_dir: &Path,
+) -> Result<(&'static ConfigKey, String), String> {
     let def = registry::get(key).ok_or_else(|| match registry::suggest(key) {
         Some(s) => format!("unknown config key {key:?}; did you mean {s:?}?"),
         None => format!("unknown config key {key:?}; see `gled config list --all`"),
     })?;
-    let value = registry::validate(def, raw, cwd).map_err(|e| format!("{key}: {e}"))?;
+    let value = registry::validate(def, raw, current_dir).map_err(|e| format!("{key}: {e}"))?;
     Ok((def, value))
 }
 
@@ -244,10 +244,10 @@ pub fn validate_for_set(
 mod tests {
     use super::*;
 
-    fn layer(source: Source, kv: &[(&str, &str)]) -> Layer {
+    fn layer(source: Source, pairs: &[(&str, &str)]) -> Layer {
         Layer {
             source,
-            values: kv
+            values: pairs
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn precedence_chain() {
+    fn nearest_layer_wins() {
         let ws = Source::Workspace {
             path: "/w/acme/api".into(),
         };
@@ -319,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn env_layer_validates() {
+    fn invalid_environment_value_is_rejected() {
         let ok = env_layers(|k| (k == "GLED_FETCH_ARTIFACTS").then(|| "yes".to_string())).unwrap();
         assert_eq!(ok.len(), 1);
         assert_eq!(ok[0].values["fetch.artifacts"], "true");
@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn set_validation_suggests() {
+    fn unknown_key_suggests_a_similar_one() {
         let err = validate_for_set("fetch.artifact", "true", Path::new("/")).unwrap_err();
         assert!(err.contains("fetch.artifacts"), "{err}");
     }

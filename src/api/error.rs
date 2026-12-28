@@ -123,17 +123,17 @@ impl ApiError {
         }
     }
 
-    pub fn transport(method: &str, url: &str, err: reqwest::Error) -> Self {
-        let chain = error_chain(&err);
+    pub fn transport(method: &str, url: &str, error: reqwest::Error) -> Self {
+        let chain = error_chain(&error);
         let lower = chain.to_lowercase();
-        let innermost = innermost(&err);
+        let innermost = innermost(&error);
         let hint = if lower.contains("certificate") || lower.contains("unknownissuer") {
             "; the server's TLS certificate is not trusted. Set `gled config set tls.ca_file <pem>` (or SSL_CERT_FILE), or as a last resort tls.insecure=true"
-        } else if err.is_timeout() {
+        } else if error.is_timeout() {
             "; the request timed out (see api.timeout)"
         } else if lower.contains("dns") || lower.contains("resolve") {
             "; the host name could not be resolved"
-        } else if err.is_connect() {
+        } else if error.is_connect() {
             "; cannot connect (check the URL, network, proxy settings HTTPS_PROXY/NO_PROXY)"
         } else {
             ""
@@ -143,7 +143,7 @@ impl ApiError {
             url: url.to_string(),
             message: innermost,
             hint: hint.to_string(),
-            cause: err,
+            cause: error,
         }
     }
 }
@@ -155,23 +155,23 @@ fn scopes_hint(scopes: &Option<String>) -> String {
     }
 }
 
-fn scope_from_www_authenticate(h: &str) -> Option<String> {
-    let idx = h.find("scope=\"")?;
-    let rest = &h[idx + 7..];
+fn scope_from_www_authenticate(header: &str) -> Option<String> {
+    let idx = header.find("scope=\"")?;
+    let rest = &header[idx + 7..];
     rest.find('"').map(|end| rest[..end].to_string())
 }
 
-fn innermost(err: &dyn std::error::Error) -> String {
-    let mut cur: &dyn std::error::Error = err;
+fn innermost(error: &dyn std::error::Error) -> String {
+    let mut cur: &dyn std::error::Error = error;
     while let Some(next) = cur.source() {
         cur = next;
     }
     cur.to_string()
 }
 
-fn error_chain(err: &dyn std::error::Error) -> String {
-    let mut parts = vec![err.to_string()];
-    let mut cur = err.source();
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut parts = vec![error.to_string()];
+    let mut cur = error.source();
     while let Some(e) = cur {
         let s = e.to_string();
         if !parts.iter().any(|p| p.contains(&s)) {
@@ -186,8 +186,8 @@ fn error_chain(err: &dyn std::error::Error) -> String {
 /// `{"message": "..."}`, `{"message": {"field": ["is invalid"]}}`, `{"error": "...",
 /// "error_description": "..."}`, `{"message": ["..."]}`.
 pub fn error_message(body: &Value) -> Option<String> {
-    fn flatten(v: &Value) -> Option<String> {
-        match v {
+    fn flatten(value: &Value) -> Option<String> {
+        match value {
             Value::String(s) => Some(s.clone()),
             Value::Array(a) => {
                 let parts: Vec<_> = a.iter().filter_map(flatten).collect();
@@ -223,7 +223,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn message_shapes() {
+    fn every_error_shape_becomes_a_message() {
         assert_eq!(
             error_message(&json!({"message": "404 Project Not Found"})).unwrap(),
             "404 Project Not Found"
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn forbidden_scope_hint() {
+    fn missing_scope_is_named_in_the_hint() {
         let e = ApiError::from_response(
             "PUT",
             "https://gl/api/v4/x",

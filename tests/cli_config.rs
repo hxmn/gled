@@ -1,34 +1,34 @@
 //! Integration tests for `gled config` (PLAN-0003).
 
-mod common;
+mod harness;
 
 use gled::workspace::{self, Kind};
 use predicates::prelude::*;
 
-struct Env {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
 }
 
-impl Env {
+impl Harness {
     fn new() -> Self {
         Self {
-            tmp: tempfile::tempdir().unwrap(),
+            tempdir: tempfile::tempdir().unwrap(),
         }
     }
     fn config_dir(&self) -> std::path::PathBuf {
-        self.tmp.path().join("config")
+        self.tempdir.path().join("config")
     }
     fn gled(&self) -> assert_cmd::Command {
-        common::gled(&self.config_dir())
+        harness::gled(&self.config_dir())
     }
-    fn path(&self, rel: &str) -> std::path::PathBuf {
-        self.tmp.path().join(rel)
+    fn path(&self, relative: &str) -> std::path::PathBuf {
+        self.tempdir.path().join(relative)
     }
 }
 
 #[test]
-fn set_get_unset_in_workspace() {
-    let env = Env::new();
+fn values_are_set_read_and_unset_in_a_workspace() {
+    let env = Harness::new();
     let ws = env.path("proj");
     workspace::create(&ws, Kind::Project).unwrap();
     std::fs::create_dir_all(ws.join("mrs/active")).unwrap();
@@ -77,8 +77,8 @@ fn set_get_unset_in_workspace() {
 }
 
 #[test]
-fn inheritance_global_and_env() {
-    let env = Env::new();
+fn values_are_inherited_and_overridden_by_env() {
+    let env = Harness::new();
     let group = env.path("acme");
     let proj = group.join("api");
     workspace::create(&group, Kind::Group).unwrap();
@@ -144,8 +144,8 @@ fn inheritance_global_and_env() {
 }
 
 #[test]
-fn validation_errors() {
-    let env = Env::new();
+fn invalid_values_are_rejected() {
+    let env = Harness::new();
     let group = env.path("acme");
     workspace::create(&group, Kind::Group).unwrap();
 
@@ -182,8 +182,8 @@ fn validation_errors() {
 }
 
 #[test]
-fn outside_workspace() {
-    let env = Env::new();
+fn only_global_values_work_outside_a_workspace() {
+    let env = Harness::new();
     let dir = env.path("plain");
     std::fs::create_dir_all(&dir).unwrap();
     env.gled()
@@ -210,8 +210,8 @@ fn outside_workspace() {
 }
 
 #[test]
-fn list_all_json() {
-    let env = Env::new();
+fn list_all_shows_every_key_as_json() {
+    let env = Harness::new();
     let out = env
         .gled()
         .args(["--json", "config", "list", "--all"])

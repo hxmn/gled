@@ -1,10 +1,10 @@
 //! `gled follow` against a mock GitLab serving the captured fixtures (PLAN-0015).
 
-mod common;
+mod harness;
 
 use std::collections::HashSet;
 
-use common::{fixture, fixture_workspace, gled, mock_gitlab_with, mount_fixtures};
+use harness::{fixture, fixture_workspace, gled, mock_gitlab_with, mount_fixtures};
 use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
@@ -33,9 +33,9 @@ fn ndjson(out: &[u8]) -> Vec<Value> {
         .collect()
 }
 
-fn follow(cfg: &std::path::Path, ws: &std::path::Path, extra: &[&str]) -> Vec<Value> {
-    let out = gled(cfg)
-        .current_dir(ws)
+fn follow(config: &std::path::Path, workspace: &std::path::Path, extra: &[&str]) -> Vec<Value> {
+    let out = gled(config)
+        .current_dir(workspace)
         .args([
             "follow",
             "--json",
@@ -97,14 +97,14 @@ async fn streams_backlog_then_new_events() {
     }
     let store = gled::workspace::open(dir.path()).unwrap().store().unwrap();
     let n: i64 = store
-        .conn()
+        .connection()
         .query_row("SELECT count(*) FROM pipelines", [], |r| r.get(0))
         .unwrap();
     assert_eq!(n, 0, "--no-write must not persist");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn kind_filters_and_persistence() {
+async fn filtered_events_are_still_stored() {
     let server = mock_gitlab_with(mount).await;
     let (cfg, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     fixture_workspace(dir.path(), &server.uri());
@@ -119,7 +119,7 @@ async fn kind_filters_and_persistence() {
     }
     let store = gled::workspace::open(dir.path()).unwrap().store().unwrap();
     let (p, j): (i64, i64) = store
-        .conn()
+        .connection()
         .query_row(
             "SELECT (SELECT count(*) FROM pipelines), (SELECT count(*) FROM jobs)",
             [],
@@ -133,7 +133,7 @@ async fn kind_filters_and_persistence() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hide_and_line_output() {
+async fn hidden_kinds_are_missing_from_line_output() {
     let server = mock_gitlab_with(mount).await;
     let (cfg, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     fixture_workspace(dir.path(), &server.uri());
@@ -169,7 +169,7 @@ async fn hide_and_line_output() {
 }
 
 #[test]
-fn rejects_bad_flags() {
+fn bad_flags_are_rejected() {
     let cfg = tempfile::tempdir().unwrap();
     for args in [
         &["follow", "--interval", "1s"][..],
@@ -188,10 +188,10 @@ async fn group_root_uses_the_instance_feed() {
     let target = gled::session::Target::from_url(&server.uri()).unwrap();
     target.save_to(&root).unwrap();
     let store = root.store().unwrap();
-    store.meta_set("group_id", "2").unwrap();
-    store.meta_set("group_path", "gled-e2e").unwrap();
+    store.set_meta("group_id", "2").unwrap();
+    store.set_meta("group_path", "gled-e2e").unwrap();
     store
-        .cred_set(&target.host, target.display_url(), "db", Some("glpat-good"))
+        .set_credentials(&target.host, target.display_url(), "db", Some("glpat-good"))
         .unwrap();
     store.index_upsert(&fixture("project.json"), "web").unwrap();
     fixture_workspace(&dir.path().join("web"), &server.uri());

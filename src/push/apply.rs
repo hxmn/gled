@@ -6,17 +6,17 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{FilePlan, Op, Payload};
+use super::{FilePlan, Operation, Payload};
 use crate::api::endpoints::write::{self as w, Noteable as WNoteable, Owner};
 use crate::api::{ApiError, Client, Request};
 use crate::doc::build::{self, BuildOptions};
 use crate::doc::{self, Document, lists, wiki};
 use crate::files::{hash, state_dir, write_atomic};
-use crate::store::data;
-use crate::store::{DocRow, Store};
+use crate::store::mirror;
+use crate::store::{DocumentRow, Store};
 
 #[derive(Debug, Clone, Serialize)]
-pub struct OpResult {
+pub struct OperationResult {
     pub op: String,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,7 +30,7 @@ pub struct FileResult {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    pub ops: Vec<OpResult>,
+    pub ops: Vec<OperationResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_path: Option<String>,
 }
@@ -88,7 +88,7 @@ impl PushReport {
     }
 }
 
-pub struct ApplyCtx<'a> {
+pub struct ApplyContext<'a> {
     pub client: &'a Client,
     pub store: &'a Store,
     pub root: &'a Path,
@@ -96,56 +96,61 @@ pub struct ApplyCtx<'a> {
     pub build: BuildOptions,
 }
 
-impl ApplyCtx<'_> {
-    fn pid(&self) -> u64 {
+impl ApplyContext<'_> {
+    fn owner_id(&self) -> u64 {
         match self.owner {
             Owner::Project(id) => id,
             Owner::Group(id) => id,
         }
     }
 
-    fn oplog(&self, entity: &str, req: &Request, desc: &str, result: &str) {
-        let _ = self.store.conn().execute(
+    fn oplog(&self, entity: &str, request: &Request, description: &str, result: &str) {
+        let _ = self.store.connection().execute(
             "INSERT INTO oplog (at, command, entity, request, result) VALUES (?1, 'push', ?2, ?3, ?4)",
             rusqlite::params![
                 jiff::Timestamp::now().to_string(),
                 entity,
-                format!("{} {desc}", req.method),
+                format!("{} {description}", request.method),
                 result
             ],
         );
     }
 
-    async fn send(&self, entity: &str, desc: &str, req: Request) -> Result<Value, ApiError> {
-        match self.client.send(&req).await {
+    async fn send(
+        &self,
+        entity: &str,
+        description: &str,
+        request: Request,
+    ) -> Result<Value, ApiError> {
+        match self.client.send(&request).await {
             Ok(r) => {
-                self.oplog(entity, &req, desc, "ok");
+                self.oplog(entity, &request, description, "ok");
                 Ok(r.body)
             }
             Err(e) => {
-                self.oplog(entity, &req, desc, &format!("error: {e}"));
+                self.oplog(entity, &request, description, &format!("error: {e}"));
                 Err(e)
             }
         }
     }
 }
 
-fn wn(k: doc::Kind) -> WNoteable {
-    match k {
+fn noteable(kind: doc::Kind) -> WNoteable {
+    match kind {
         doc::Kind::Mr => WNoteable::MergeRequest,
         doc::Kind::Issue => WNoteable::Issue,
     }
 }
 
-fn kind_key(k: doc::Kind) -> &'static str {
-    match k {
+fn kind_key(kind: doc::Kind) -> &'static str {
+    match kind {
         doc::Kind::Mr => "mr",
         doc::Kind::Issue => "issue",
     }
 }
 
 /// Execute every runnable plan, in order.
-pub async fn execute(ctx: &ApplyCtx<'_>, plans: &[FilePlan]) -> PushReport {
+pub async fn execute(cx: &ApplyContext<'_>, plans: &[FilePlan]) -> PushReport {
     let mut report = PushReport::default();
     for plan in plans {
         if plan.blocked.is_some() || plan.ops.is_empty() {
@@ -158,16 +163,16 @@ pub async fn execute(ctx: &ApplyCtx<'_>, plans: &[FilePlan]) -> PushReport {
                 base,
                 local,
                 row,
-            } => apply_doc(ctx, plan, *kind, *iid, base, local, row).await,
-            Payload::New { kind, local } => apply_new(ctx, plan, *kind, local).await,
+            } => apply_document(cx, plan, *kind, *iid, base, local, row).await,
+            Payload::New { kind, local } => apply_new(cx, plan, *kind, local).await,
             Payload::Wiki {
                 slug,
                 format,
                 base,
                 row,
                 ..
-            } => apply_wiki(ctx, plan, slug, format, base.as_deref(), row.as_ref()).await,
-            Payload::List { labels, base, row } => apply_list(ctx, plan, *labels, base, row).await,
+            } => apply_wiki(cx, plan, slug, format, base.as_deref(), row.as_ref()).await,
+            Payload::List { labels, base, row } => apply_list(cx, plan, *labels, base, row).await,
             Payload::None => continue,
         };
         report.files.push(res);
@@ -175,11 +180,15 @@ pub async fn execute(ctx: &ApplyCtx<'_>, plans: &[FilePlan]) -> PushReport {
     report
 }
 
-async fn refresh_item(ctx: &ApplyCtx<'_>, kind: doc::Kind, iid: i64) -> Result<Document, String> {
-    crate::actions::refresh_item(ctx.client, ctx.store, ctx.pid(), kind, iid).await?;
+async fn refresh_item(
+    cx: &ApplyContext<'_>,
+    kind: doc::Kind,
+    iid: i64,
+) -> Result<Document, String> {
+    crate::actions::refresh_item(cx.client, cx.store, cx.owner_id(), kind, iid).await?;
     let d = match kind {
-        doc::Kind::Mr => build::mr_document(ctx.store, iid, ctx.build),
-        doc::Kind::Issue => build::issue_document(ctx.store, iid, ctx.build),
+        doc::Kind::Mr => build::mr_document(cx.store, iid, cx.build),
+        doc::Kind::Issue => build::issue_document(cx.store, iid, cx.build),
     };
     d.map_err(|e| e.to_string())?
         .ok_or_else(|| "item vanished after the push".to_string())
@@ -246,8 +255,8 @@ fn put_back(fresh: &mut Document, local: &Document, f: &Failed) {
     }
 }
 
-fn write_doc(
-    ctx: &ApplyCtx<'_>,
+fn write_document(
+    cx: &ApplyContext<'_>,
     kind: doc::Kind,
     iid: i64,
     fresh: &Document,
@@ -261,15 +270,15 @@ fn write_doc(
     let rel = PathBuf::from(state_dir(kind, &fresh.state)).join(filename);
     let rel_s = rel.to_string_lossy().replace('\\', "/");
     let text = doc::render(shown);
-    write_atomic(&ctx.root.join(&rel), &text).map_err(|e| e.to_string())?;
+    write_atomic(&cx.root.join(&rel), &text).map_err(|e| e.to_string())?;
     if let Some(old) = old_path
         && old != rel_s
     {
-        let _ = std::fs::remove_file(ctx.root.join(old));
+        let _ = std::fs::remove_file(cx.root.join(old));
     }
     let base = serde_json::to_string(fresh).map_err(|e| e.to_string())?;
-    ctx.store
-        .doc_put(&DocRow {
+    cx.store
+        .put_document(&DocumentRow {
             path: rel_s.clone(),
             kind: kind_key(kind).into(),
             key: iid.to_string(),
@@ -286,24 +295,24 @@ fn write_doc(
     Ok(rel_s)
 }
 
-fn norm(s: &str) -> String {
-    doc::markers::normalize(s)
+fn normalized(text: &str) -> String {
+    doc::markers::normalize(text)
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn apply_doc(
-    ctx: &ApplyCtx<'_>,
+async fn apply_document(
+    cx: &ApplyContext<'_>,
     plan: &FilePlan,
     kind: doc::Kind,
     iid: i64,
     base: &Document,
     local: &Document,
-    row: &DocRow,
+    row: &DocumentRow,
 ) -> FileResult {
-    let pid = ctx.pid();
+    let pid = cx.owner_id();
     let entity = format!("{}{iid}", if kind == doc::Kind::Mr { "!" } else { "#" });
 
-    let remote = match ctx.client.send(&w::get_item(pid, wn(kind), iid)).await {
+    let remote = match cx.client.send(&w::get_item(pid, noteable(kind), iid)).await {
         Ok(r) => r.body,
         Err(e) => return FileResult::failed(&plan.path, format!("cannot read {entity}: {e}")),
     };
@@ -323,13 +332,13 @@ async fn apply_doc(
     let note_ops = plan.ops.iter().any(|o| {
         matches!(
             o,
-            Op::EditNote { .. } | Op::Resolve { .. } | Op::Reply { .. }
+            Operation::EditNote { .. } | Operation::Resolve { .. } | Operation::Reply { .. }
         )
     });
     if note_ops {
-        let discussions = match ctx
+        let discussions = match cx
             .client
-            .pager(w::discussions(pid, wn(kind), iid))
+            .pager(w::discussions(pid, noteable(kind), iid))
             .all()
             .await
         {
@@ -341,8 +350,8 @@ async fn apply_doc(
         let find = |did: &str| discussions.iter().find(|d| d["id"] == did);
         for op in &plan.ops {
             let stale = match op {
-                Op::Reply { discussion, .. } => find(discussion).is_none(),
-                Op::Resolve { discussion, .. } => {
+                Operation::Reply { discussion, .. } => find(discussion).is_none(),
+                Operation::Resolve { discussion, .. } => {
                     let base_t = base.threads.iter().find(|t| &t.id == discussion);
                     match (find(discussion), base_t) {
                         (Some(d), Some(bt)) => {
@@ -356,7 +365,7 @@ async fn apply_doc(
                         _ => true,
                     }
                 }
-                Op::EditNote {
+                Operation::EditNote {
                     discussion, note, ..
                 } => {
                     let base_body = base
@@ -368,7 +377,7 @@ async fn apply_doc(
                     let remote_body = find(discussion)
                         .and_then(|d| d["notes"].as_array().cloned())
                         .and_then(|ns| ns.into_iter().find(|n| n["id"] == *note))
-                        .and_then(|n| n["body"].as_str().map(norm));
+                        .and_then(|n| n["body"].as_str().map(normalized));
                     base_body != remote_body
                 }
                 _ => false,
@@ -388,9 +397,9 @@ async fn apply_doc(
     let mut failed = Failed::default();
     for op in &plan.ops {
         let desc = op.describe();
-        if matches!(op, Op::Merge { .. }) && failed.any() {
+        if matches!(op, Operation::Merge { .. }) && failed.any() {
             failed.merge = true;
-            res.ops.push(OpResult {
+            res.ops.push(OperationResult {
                 op: desc,
                 ok: false,
                 error: Some("not attempted: earlier operations failed".into()),
@@ -398,44 +407,48 @@ async fn apply_doc(
             continue;
         }
         let req = match op {
-            Op::Update { params } => w::update_item(pid, wn(kind), iid, params.clone()),
-            Op::EditNote {
+            Operation::Update { params } => {
+                w::update_item(pid, noteable(kind), iid, params.clone())
+            }
+            Operation::EditNote {
                 discussion,
                 note,
                 body,
-            } => w::edit_note(pid, wn(kind), iid, discussion, *note, body),
-            Op::Reply { discussion, body } => w::reply(pid, wn(kind), iid, discussion, body),
-            Op::Note { body } => w::create_note(pid, wn(kind), iid, body),
-            Op::Resolve {
+            } => w::edit_note(pid, noteable(kind), iid, discussion, *note, body),
+            Operation::Reply { discussion, body } => {
+                w::reply(pid, noteable(kind), iid, discussion, body)
+            }
+            Operation::Note { body } => w::create_note(pid, noteable(kind), iid, body),
+            Operation::Resolve {
                 discussion,
                 resolved,
             } => w::resolve(pid, iid, discussion, *resolved),
-            Op::Merge { params } => w::merge(pid, iid, params.clone()),
+            Operation::Merge { params } => w::merge(pid, iid, params.clone()),
             _ => continue,
         };
-        match ctx.send(&entity, &desc, req).await {
-            Ok(_) => res.ops.push(OpResult {
+        match cx.send(&entity, &desc, req).await {
+            Ok(_) => res.ops.push(OperationResult {
                 op: desc,
                 ok: true,
                 error: None,
             }),
             Err(e) => {
                 match op {
-                    Op::Update { .. } => failed.fields = true,
-                    Op::EditNote { note, .. } => {
+                    Operation::Update { .. } => failed.fields = true,
+                    Operation::EditNote { note, .. } => {
                         failed.edits.insert(*note);
                     }
-                    Op::Reply { discussion, .. } => {
+                    Operation::Reply { discussion, .. } => {
                         failed.replies.insert(discussion.clone());
                     }
-                    Op::Note { body } => failed.comments.push(body.clone()),
-                    Op::Resolve { discussion, .. } => {
+                    Operation::Note { body } => failed.comments.push(body.clone()),
+                    Operation::Resolve { discussion, .. } => {
                         failed.resolves.insert(discussion.clone());
                     }
-                    Op::Merge { .. } => failed.merge = true,
+                    Operation::Merge { .. } => failed.merge = true,
                     _ => {}
                 }
-                res.ops.push(OpResult {
+                res.ops.push(OperationResult {
                     op: desc,
                     ok: false,
                     error: Some(e.to_string()),
@@ -444,11 +457,11 @@ async fn apply_doc(
         }
     }
 
-    match refresh_item(ctx, kind, iid).await {
+    match refresh_item(cx, kind, iid).await {
         Ok(fresh) => {
             let mut shown = fresh.clone();
             put_back(&mut shown, local, &failed);
-            match write_doc(ctx, kind, iid, &fresh, &shown, Some(&row.path)) {
+            match write_document(cx, kind, iid, &fresh, &shown, Some(&row.path)) {
                 Ok(p) if p != row.path => res.new_path = Some(p),
                 Ok(_) => {}
                 Err(e) => {
@@ -466,28 +479,28 @@ async fn apply_doc(
 }
 
 async fn apply_new(
-    ctx: &ApplyCtx<'_>,
+    cx: &ApplyContext<'_>,
     plan: &FilePlan,
     kind: doc::Kind,
     local: &Document,
 ) -> FileResult {
-    let pid = ctx.pid();
+    let pid = cx.owner_id();
     let mut res = FileResult::new(&plan.path);
-    let Some(Op::Create { params }) = plan.ops.first() else {
+    let Some(Operation::Create { params }) = plan.ops.first() else {
         return FileResult::failed(&plan.path, "internal: no create operation");
     };
     let desc = plan.ops[0].describe();
-    let created = match ctx
+    let created = match cx
         .send(
             &plan.path,
             &desc,
-            w::create_item(pid, wn(kind), params.clone()),
+            w::create_item(pid, noteable(kind), params.clone()),
         )
         .await
     {
         Ok(v) => v,
         Err(e) => {
-            res.ops.push(OpResult {
+            res.ops.push(OperationResult {
                 op: desc,
                 ok: false,
                 error: Some(e.to_string()),
@@ -495,7 +508,7 @@ async fn apply_new(
             return res.finish();
         }
     };
-    res.ops.push(OpResult {
+    res.ops.push(OperationResult {
         op: desc,
         ok: true,
         error: None,
@@ -507,20 +520,24 @@ async fn apply_new(
     let entity = format!("{}{iid}", if kind == doc::Kind::Mr { "!" } else { "#" });
     let mut failed = Failed::default();
     for op in &plan.ops[1..] {
-        if let Op::Note { body } = op {
+        if let Operation::Note { body } = op {
             let desc = op.describe();
-            match ctx
-                .send(&entity, &desc, w::create_note(pid, wn(kind), iid, body))
+            match cx
+                .send(
+                    &entity,
+                    &desc,
+                    w::create_note(pid, noteable(kind), iid, body),
+                )
                 .await
             {
-                Ok(_) => res.ops.push(OpResult {
+                Ok(_) => res.ops.push(OperationResult {
                     op: desc,
                     ok: true,
                     error: None,
                 }),
                 Err(e) => {
                     failed.comments.push(body.clone());
-                    res.ops.push(OpResult {
+                    res.ops.push(OperationResult {
                         op: desc,
                         ok: false,
                         error: Some(e.to_string()),
@@ -529,13 +546,13 @@ async fn apply_new(
             }
         }
     }
-    match refresh_item(ctx, kind, iid).await {
+    match refresh_item(cx, kind, iid).await {
         Ok(fresh) => {
             let mut shown = fresh.clone();
             put_back(&mut shown, local, &failed);
-            match write_doc(ctx, kind, iid, &fresh, &shown, None) {
+            match write_document(cx, kind, iid, &fresh, &shown, None) {
                 Ok(p) => {
-                    let _ = std::fs::remove_file(ctx.root.join(&plan.path));
+                    let _ = std::fs::remove_file(cx.root.join(&plan.path));
                     res.new_path = Some(p);
                 }
                 Err(e) => {
@@ -549,28 +566,31 @@ async fn apply_new(
             res.message = Some(format!(
                 "created {entity}, but refreshing failed ({e}); run `gled pull`"
             ));
-            let _ = std::fs::remove_file(ctx.root.join(&plan.path));
+            let _ = std::fs::remove_file(cx.root.join(&plan.path));
         }
     }
     res.finish()
 }
 
 async fn apply_wiki(
-    ctx: &ApplyCtx<'_>,
+    cx: &ApplyContext<'_>,
     plan: &FilePlan,
     slug: &str,
     format: &str,
     base: Option<&str>,
-    row: Option<&DocRow>,
+    row: Option<&DocumentRow>,
 ) -> FileResult {
-    let pid = ctx.pid();
+    let pid = cx.owner_id();
     let entity = format!("wiki:{slug}");
     let mut res = FileResult::new(&plan.path);
     let Some(op) = plan.ops.first() else {
         return res;
     };
-    if matches!(op, Op::WikiUpdate { .. } | Op::WikiDelete { .. }) {
-        match ctx.client.send(&w::wiki_get(pid, slug)).await {
+    if matches!(
+        op,
+        Operation::WikiUpdate { .. } | Operation::WikiDelete { .. }
+    ) {
+        match cx.client.send(&w::wiki_get(pid, slug)).await {
             Ok(r) => {
                 let remote = r
                     .body
@@ -588,7 +608,7 @@ async fn apply_wiki(
                     );
                 }
             }
-            Err(e) if e.is_not_found() && matches!(op, Op::WikiDelete { .. }) => {}
+            Err(e) if e.is_not_found() && matches!(op, Operation::WikiDelete { .. }) => {}
             Err(e) => {
                 return FileResult::failed(&plan.path, format!("cannot read the wiki page: {e}"));
             }
@@ -596,19 +616,19 @@ async fn apply_wiki(
     }
     let desc = op.describe();
     let req = match op {
-        Op::WikiCreate {
+        Operation::WikiCreate {
             slug,
             format,
             content,
         } => w::wiki_create(pid, slug, format, content),
-        Op::WikiUpdate { slug, content } => w::wiki_update(pid, slug, content),
-        Op::WikiDelete { slug } => w::wiki_delete(pid, slug),
+        Operation::WikiUpdate { slug, content } => w::wiki_update(pid, slug, content),
+        Operation::WikiDelete { slug } => w::wiki_delete(pid, slug),
         _ => return res,
     };
-    let body = match ctx.send(&entity, &desc, req).await {
+    let body = match cx.send(&entity, &desc, req).await {
         Ok(b) => b,
         Err(e) => {
-            res.ops.push(OpResult {
+            res.ops.push(OperationResult {
                 op: desc,
                 ok: false,
                 error: Some(e.to_string()),
@@ -616,21 +636,21 @@ async fn apply_wiki(
             return res.finish();
         }
     };
-    res.ops.push(OpResult {
+    res.ops.push(OperationResult {
         op: desc,
         ok: true,
         error: None,
     });
-    let store = ctx.store;
-    if let Op::WikiDelete { .. } = op {
-        let _ = data::delete_wiki_page(store.conn(), slug);
-        let _ = store.doc_delete("wiki", slug);
-        let _ = crate::files::remove_file(ctx.root, &ctx.root.join(&plan.path));
+    let store = cx.store;
+    if let Operation::WikiDelete { .. } = op {
+        let _ = mirror::delete_wiki_page(store.connection(), slug);
+        let _ = store.delete_document("wiki", slug);
+        let _ = crate::files::remove_file(cx.root, &cx.root.join(&plan.path));
         return res.finish();
     }
     let page = match op {
-        Op::WikiCreate { .. } => body,
-        _ => match ctx.client.send(&w::wiki_get(pid, slug)).await {
+        Operation::WikiCreate { .. } => body,
+        _ => match cx.client.send(&w::wiki_get(pid, slug)).await {
             Ok(r) => r.body,
             Err(e) => {
                 res.message = Some(format!(
@@ -658,24 +678,24 @@ async fn apply_wiki(
     if !content.ends_with('\n') {
         content.push('\n');
     }
-    let _ = data::upsert_wiki_page(store.conn(), &page);
+    let _ = mirror::upsert_wiki_page(store.connection(), &page);
     let Some(rel) = wiki::path_for(&new_slug, &fmt) else {
         res.message = Some(format!("GitLab returned an unsafe slug {new_slug:?}"));
         return res.finish();
     };
     let rel_s = rel.to_string_lossy().replace('\\', "/");
-    if let Err(e) = write_atomic(&ctx.root.join(&rel), &content) {
+    if let Err(e) = write_atomic(&cx.root.join(&rel), &content) {
         res.message = Some(format!("pushed, but writing the file failed: {e}"));
         return res.finish();
     }
     if rel_s != plan.path {
-        let _ = std::fs::remove_file(ctx.root.join(&plan.path));
+        let _ = std::fs::remove_file(cx.root.join(&plan.path));
         res.new_path = Some(rel_s.clone());
     }
     if row.is_some_and(|r| r.key != new_slug) {
-        let _ = store.doc_delete("wiki", slug);
+        let _ = store.delete_document("wiki", slug);
     }
-    let _ = store.doc_put(&DocRow {
+    let _ = store.put_document(&DocumentRow {
         path: rel_s,
         kind: "wiki".into(),
         key: new_slug,
@@ -687,13 +707,13 @@ async fn apply_wiki(
 }
 
 async fn apply_list(
-    ctx: &ApplyCtx<'_>,
+    cx: &ApplyContext<'_>,
     plan: &FilePlan,
     labels: bool,
     base: &Value,
-    row: &DocRow,
+    row: &DocumentRow,
 ) -> FileResult {
-    let owner = ctx.owner;
+    let owner = cx.owner;
     let what = if labels { "labels" } else { "milestones" };
     let list_req = || {
         if labels {
@@ -709,7 +729,7 @@ async fn apply_list(
             serde_json::to_value(lists::milestone_from_json(v)).unwrap_or_default()
         }
     };
-    let remote = match ctx.client.pager(list_req()).all().await {
+    let remote = match cx.client.pager(list_req()).all().await {
         Ok(r) => r,
         Err(e) => return FileResult::failed(&plan.path, format!("cannot read {what}: {e}")),
     };
@@ -721,10 +741,10 @@ async fn apply_list(
     let remote_by_id = |id: i64| remote.iter().find(|e| e["id"] == id).map(to_entry);
     for op in &plan.ops {
         let id = match op {
-            Op::LabelUpdate { id, .. }
-            | Op::LabelDelete { id, .. }
-            | Op::MilestoneUpdate { id, .. }
-            | Op::MilestoneDelete { id, .. } => *id,
+            Operation::LabelUpdate { id, .. }
+            | Operation::LabelDelete { id, .. }
+            | Operation::MilestoneUpdate { id, .. }
+            | Operation::MilestoneDelete { id, .. } => *id,
             _ => continue,
         };
         if base_by_id(id) != remote_by_id(id) {
@@ -738,23 +758,25 @@ async fn apply_list(
     for op in &plan.ops {
         let desc = op.describe();
         let req = match op {
-            Op::LabelCreate { params } => w::label_create(owner, params.clone()),
-            Op::LabelUpdate { id, params, .. } => w::label_update(owner, *id, params.clone()),
-            Op::LabelDelete { id, .. } => w::label_delete(owner, *id),
-            Op::MilestoneCreate { params } => w::milestone_create(owner, params.clone()),
-            Op::MilestoneUpdate { id, params, .. } => {
+            Operation::LabelCreate { params } => w::label_create(owner, params.clone()),
+            Operation::LabelUpdate { id, params, .. } => {
+                w::label_update(owner, *id, params.clone())
+            }
+            Operation::LabelDelete { id, .. } => w::label_delete(owner, *id),
+            Operation::MilestoneCreate { params } => w::milestone_create(owner, params.clone()),
+            Operation::MilestoneUpdate { id, params, .. } => {
                 w::milestone_update(owner, *id, params.clone())
             }
-            Op::MilestoneDelete { id, .. } => w::milestone_delete(owner, *id),
+            Operation::MilestoneDelete { id, .. } => w::milestone_delete(owner, *id),
             _ => continue,
         };
-        match ctx.send(what, &desc, req).await {
-            Ok(_) => res.ops.push(OpResult {
+        match cx.send(what, &desc, req).await {
+            Ok(_) => res.ops.push(OperationResult {
                 op: desc,
                 ok: true,
                 error: None,
             }),
-            Err(e) => res.ops.push(OpResult {
+            Err(e) => res.ops.push(OperationResult {
                 op: desc,
                 ok: false,
                 error: Some(e.to_string()),
@@ -763,20 +785,20 @@ async fn apply_list(
     }
     // The file is rewritten only if every entry succeeded, or failed edits are lost (ADR-0021).
     let all_ok = res.ops.iter().all(|o| o.ok);
-    match ctx.client.pager(list_req()).all().await {
+    match cx.client.pager(list_req()).all().await {
         Ok(fresh) => {
-            let store = ctx.store;
+            let store = cx.store;
             let project_only = matches!(owner, Owner::Project(_));
             let write = || -> crate::store::Result<(String, String)> {
                 if labels {
-                    data::replace_labels(store.conn(), &fresh)?;
+                    mirror::replace_labels(store.connection(), &fresh)?;
                     let entries = lists::labels_from_db(store, project_only)?;
                     Ok((
                         lists::render_labels(&entries),
                         serde_json::to_string(&entries).unwrap_or_default(),
                     ))
                 } else {
-                    data::replace_milestones(store.conn(), &fresh)?;
+                    mirror::replace_milestones(store.connection(), &fresh)?;
                     let entries = lists::milestones_from_db(store, project_only)?;
                     Ok((
                         lists::render_milestones(&entries),
@@ -787,9 +809,9 @@ async fn apply_list(
             match write() {
                 Ok((text, base_json)) => {
                     if all_ok {
-                        let _ = write_atomic(&ctx.root.join(&row.path), &text);
+                        let _ = write_atomic(&cx.root.join(&row.path), &text);
                     }
-                    let _ = store.doc_put(&DocRow {
+                    let _ = store.put_document(&DocumentRow {
                         base: base_json,
                         hash: hash(text.as_bytes()),
                         ..row.clone()

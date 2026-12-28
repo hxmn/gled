@@ -18,14 +18,14 @@ fn now() -> String {
     jiff::Timestamp::now().to_string()
 }
 
-fn s(v: &Value, k: &str) -> Option<String> {
-    v.get(k).and_then(Value::as_str).map(str::to_string)
+fn text_at(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 impl Store {
     /// Replace the single `project` row with `raw` (a GitLab project object).
     pub fn set_project(&self, raw: &Value) -> Result<()> {
-        let tx = self.conn().unchecked_transaction()?;
+        let tx = self.connection().unchecked_transaction()?;
         tx.execute("DELETE FROM project", [])?;
         tx.execute(
             "INSERT INTO project (id, path_with_namespace, name, default_branch, web_url, archived,
@@ -33,14 +33,14 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 raw.get("id").and_then(Value::as_i64),
-                s(raw, "path_with_namespace"),
-                s(raw, "name").unwrap_or_default(),
-                s(raw, "default_branch"),
-                s(raw, "web_url"),
+                text_at(raw, "path_with_namespace"),
+                text_at(raw, "name").unwrap_or_default(),
+                text_at(raw, "default_branch"),
+                text_at(raw, "web_url"),
                 raw.get("archived")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
-                s(raw, "visibility"),
+                text_at(raw, "visibility"),
                 raw.to_string(),
                 now(),
             ],
@@ -52,24 +52,24 @@ impl Store {
     /// The project row as raw JSON.
     pub fn project_raw(&self) -> Result<Option<Value>> {
         let text: Option<String> = self
-            .conn()
+            .connection()
             .query_row("SELECT raw FROM project LIMIT 1", [], |r| r.get(0))
             .optional()?;
         Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
     }
 
     /// Replace the single `group_info` row.
-    pub fn set_group_info(&self, raw: &Value) -> Result<()> {
-        let tx = self.conn().unchecked_transaction()?;
+    pub fn set_group(&self, raw: &Value) -> Result<()> {
+        let tx = self.connection().unchecked_transaction()?;
         tx.execute("DELETE FROM group_info", [])?;
         tx.execute(
             "INSERT INTO group_info (id, full_path, name, web_url, raw, synced_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 raw.get("id").and_then(Value::as_i64),
-                s(raw, "full_path"),
-                s(raw, "name").unwrap_or_default(),
-                s(raw, "web_url"),
+                text_at(raw, "full_path"),
+                text_at(raw, "name").unwrap_or_default(),
+                text_at(raw, "web_url"),
                 raw.to_string(),
                 now(),
             ],
@@ -80,7 +80,7 @@ impl Store {
 
     /// Insert or update a project of a group/instance root.
     pub fn index_upsert(&self, raw: &Value, local_dir: &str) -> Result<()> {
-        self.conn().execute(
+        self.connection().execute(
             "INSERT INTO projects_index (id, path_with_namespace, local_dir, archived, raw, synced_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (id) DO UPDATE SET path_with_namespace = excluded.path_with_namespace,
@@ -88,7 +88,7 @@ impl Store {
                  raw = excluded.raw, synced_at = excluded.synced_at",
             params![
                 raw.get("id").and_then(Value::as_i64),
-                s(raw, "path_with_namespace"),
+                text_at(raw, "path_with_namespace"),
                 local_dir,
                 raw.get("archived").and_then(Value::as_bool).unwrap_or(false),
                 raw.to_string(),
@@ -100,7 +100,7 @@ impl Store {
 
     /// All indexed projects, by path.
     pub fn index_list(&self) -> Result<Vec<IndexedProject>> {
-        let mut stmt = self.conn().prepare(
+        let mut stmt = self.connection().prepare(
             "SELECT id, path_with_namespace, local_dir, archived FROM projects_index
              ORDER BY path_with_namespace",
         )?;
@@ -122,7 +122,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn project_and_index() {
+    fn project_and_index_are_updated_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let st = Store::open(&dir.path().join("db")).unwrap();
         let p =
@@ -135,7 +135,7 @@ mod tests {
         let idx = st.index_list().unwrap();
         assert_eq!(idx.len(), 1);
         assert_eq!(idx[0].local_dir, "api2");
-        st.set_group_info(&json!({"id": 3, "full_path": "acme", "name": "Acme"}))
+        st.set_group(&json!({"id": 3, "full_path": "acme", "name": "Acme"}))
             .unwrap();
     }
 }

@@ -1,19 +1,19 @@
 //! `gled auth` against a mock GitLab (PLAN-0004).
 
-mod common;
+mod harness;
 
 use gled::workspace::{self, Kind};
 use predicates::prelude::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn login_status_logout_in_workspace() {
-    let server = common::mock_gitlab().await;
+async fn login_is_stored_in_the_workspace_until_logout() {
+    let server = harness::mock_gitlab().await;
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
     let ws = tmp.path().join("proj");
     workspace::create(&ws, Kind::Project).unwrap();
 
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["auth", "login", "--url", &server.uri(), "--token-stdin"])
@@ -22,7 +22,7 @@ async fn login_status_logout_in_workspace() {
         .code(1)
         .stderr(predicate::str::contains("401"));
 
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["auth", "login", "--url", &server.uri(), "--token-stdin"])
@@ -31,7 +31,7 @@ async fn login_status_logout_in_workspace() {
         .success()
         .stdout(predicate::str::contains("as root (token stored in db)"));
 
-    let out = common::gled(&cfg)
+    let out = harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["--json", "auth", "status"])
@@ -51,11 +51,11 @@ async fn login_status_logout_in_workspace() {
 
     let store = gled::store::Store::open(&ws.join(".gled/gled.db")).unwrap();
     let host = format!("127.0.0.1:{}", server.address().port());
-    let row = store.cred_get(&host).unwrap().unwrap();
+    let row = store.credentials(&host).unwrap().unwrap();
     assert_eq!(row.username.as_deref(), Some("root"));
     assert!(row.verified_at.is_some());
 
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["auth", "status"])
@@ -64,7 +64,7 @@ async fn login_status_logout_in_workspace() {
         .stdout(predicate::str::contains("Scopes:  api, read_user"))
         .stdout(predicate::str::contains("Access:  read + write"));
 
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .env("GLED_TOKEN", "glpat-bad")
         .arg("-C")
         .arg(&ws)
@@ -72,14 +72,14 @@ async fn login_status_logout_in_workspace() {
         .assert()
         .code(1);
 
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["auth", "logout"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Removed the token"));
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(&ws)
         .args(["auth", "status"])
@@ -90,10 +90,10 @@ async fn login_status_logout_in_workspace() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn login_outside_workspace_uses_hosts_file() {
-    let server = common::mock_gitlab().await;
+    let server = harness::mock_gitlab().await;
     let tmp = tempfile::tempdir().unwrap();
     let cfg = tmp.path().join("cfg");
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(tmp.path())
         .args(["auth", "login", "--url", &server.uri(), "--token-stdin"])
@@ -103,7 +103,7 @@ async fn login_outside_workspace_uses_hosts_file() {
         .stdout(predicate::str::contains("hosts-file"));
     let hosts = std::fs::read_to_string(cfg.join("hosts.toml")).unwrap();
     assert!(hosts.contains("glpat-good"));
-    common::gled(&cfg)
+    harness::gled(&cfg)
         .arg("-C")
         .arg(tmp.path())
         .args(["auth", "status", "--url", &server.uri()])
@@ -115,7 +115,7 @@ async fn login_outside_workspace_uses_hosts_file() {
 #[test]
 fn login_without_token_source_is_usage_error() {
     let tmp = tempfile::tempdir().unwrap();
-    common::gled(&tmp.path().join("cfg"))
+    harness::gled(&tmp.path().join("cfg"))
         .arg("-C")
         .arg(tmp.path())
         .args([
@@ -133,7 +133,7 @@ fn login_without_token_source_is_usage_error() {
 #[test]
 fn status_without_instance_is_usage_error() {
     let tmp = tempfile::tempdir().unwrap();
-    common::gled(&tmp.path().join("cfg"))
+    harness::gled(&tmp.path().join("cfg"))
         .arg("-C")
         .arg(tmp.path())
         .args(["auth", "status"])

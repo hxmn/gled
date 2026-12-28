@@ -26,7 +26,7 @@ impl Section {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
     /// Runner timestamp, `HH:MM:SS` (UTC).
-    pub ts: Option<String>,
+    pub timestamp: Option<String>,
     /// The text with ANSI styling kept.
     pub text: String,
     /// The text without escape sequences (search, width).
@@ -67,9 +67,9 @@ fn split_timestamp(raw: &str) -> (Option<&str>, bool, &str) {
 }
 
 /// Remove ANSI escape sequences (CSI and OSC).
-pub fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
+pub fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '\x1b' {
             out.push(c);
@@ -99,8 +99,8 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-fn settle(s: &str) -> String {
-    let last = s.rsplit('\r').find(|p| !strip_ansi(p).trim().is_empty());
+fn settle(line: &str) -> String {
+    let last = line.rsplit('\r').find(|p| !strip_ansi(p).trim().is_empty());
     last.unwrap_or("")
         .replace("\x1b[0K", "")
         .replace("\x1b[K", "")
@@ -179,7 +179,7 @@ pub fn parse(text: &str) -> Log {
             };
             log.sections[idx].header = log.lines.len();
             log.lines.push(LogLine {
-                ts,
+                timestamp: ts,
                 text,
                 plain,
                 section: Some(idx),
@@ -187,7 +187,7 @@ pub fn parse(text: &str) -> Log {
             });
         } else if !had_marker || !plain.trim().is_empty() {
             log.lines.push(LogLine {
-                ts,
+                timestamp: ts,
                 text: shown,
                 plain,
                 section: stack.last().copied(),
@@ -242,10 +242,10 @@ impl Log {
 mod tests {
     use super::*;
 
-    const TS: &str = "2026-10-21T23:14:13.884123Z 00O ";
+    const TIMESTAMP: &str = "2026-10-21T23:14:13.884123Z 00O ";
 
     #[test]
-    fn plain_text_without_markers() {
+    fn plain_text_has_no_sections() {
         let log = parse("hello\nworld\n");
         let texts: Vec<_> = log.lines.iter().map(|l| l.plain.as_str()).collect();
         assert_eq!(texts, ["hello", "world"]);
@@ -253,15 +253,15 @@ mod tests {
     }
 
     #[test]
-    fn timestamps_and_continuations() {
+    fn timestamps_are_split_and_continuations_joined() {
         let text = format!(
-            "{TS}first\n2026-10-21T23:14:14.000001Z 00O+ continued\n2026-10-21T23:14:15.000001Z 01E second\n"
+            "{TIMESTAMP}first\n2026-10-21T23:14:14.000001Z 00O+ continued\n2026-10-21T23:14:15.000001Z 01E second\n"
         );
         let log = parse(&text);
         assert_eq!(log.lines.len(), 2);
         assert_eq!(log.lines[0].plain, "first continued");
-        assert_eq!(log.lines[0].ts.as_deref(), Some("23:14:13"));
-        assert_eq!(log.lines[1].ts.as_deref(), Some("23:14:15"));
+        assert_eq!(log.lines[0].timestamp.as_deref(), Some("23:14:13"));
+        assert_eq!(log.lines[1].timestamp.as_deref(), Some("23:14:15"));
     }
 
     #[test]

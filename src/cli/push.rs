@@ -7,8 +7,8 @@ use anyhow::Result;
 use clap::Args;
 use serde::Serialize;
 
-use super::Ctx;
-use super::status::workspace_rel;
+use super::CommandContext;
+use super::status::relative_path;
 use crate::api::endpoints::meta;
 use crate::api::endpoints::write::Owner;
 use crate::api::{Client, version};
@@ -16,8 +16,8 @@ use crate::auth;
 use crate::config::Config;
 use crate::doc::build::BuildOptions;
 use crate::exit::{Exit, ExitError};
-use crate::push::apply::{ApplyCtx, PushReport, execute};
-use crate::push::{Danger, FilePlan, PlanCtx, plan_workspace};
+use crate::push::apply::{ApplyContext, PushReport, execute};
+use crate::push::{Danger, FilePlan, PlanContext, plan_workspace};
 use crate::session::{self, Target};
 use crate::ui;
 use crate::workspace::{self, Kind, Workspace};
@@ -45,7 +45,7 @@ pub struct PushArgs {
 }
 
 struct Unit {
-    ws: Workspace,
+    workspace: Workspace,
     label: String,
     client: Client,
     owner: Owner,
@@ -54,7 +54,7 @@ struct Unit {
 }
 
 #[derive(Serialize)]
-struct UnitOut<'a> {
+struct UnitOutput<'a> {
     workspace: &'a str,
     dir: &'a std::path::Path,
     plan: &'a [FilePlan],
@@ -62,8 +62,8 @@ struct UnitOut<'a> {
     result: Option<&'a PushReport>,
 }
 
-pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
-    let chain = ctx.require_chain()?;
+pub fn run(cx: &CommandContext, args: PushArgs) -> Result<Exit> {
+    let chain = cx.require_chain()?;
     let root = chain.current.clone();
     let mut workspaces = vec![root.clone()];
     if root.kind != Kind::Project {
@@ -82,7 +82,7 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
     } else {
         let mut set = BTreeSet::new();
         for p in &args.paths {
-            let (rel, _) = workspace_rel(ctx, &root.root, p).ok_or_else(|| {
+            let (rel, _) = relative_path(cx, &root.root, p).ok_or_else(|| {
                 ExitError::usage(format!("{} is outside the workspace", p.display()))
             })?;
             set.insert(rel);
@@ -92,7 +92,7 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
 
     let mut units = Vec::new();
     for ws in workspaces {
-        if let Some(u) = plan_unit(ctx, &ws, only.as_ref())? {
+        if let Some(u) = plan_unit(cx, &ws, only.as_ref())? {
             units.push(u);
         }
     }
@@ -115,14 +115,14 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
     let merges = dangers.iter().filter(|d| **d == Danger::Merge).count();
     let deletes = dangers.iter().filter(|d| **d == Danger::Delete).count();
 
-    if !ctx.out.json {
-        ctx.out
+    if !cx.out.json {
+        cx.out
             .text(&render_plan(&units, ops, blocked, merges, deletes))?;
     }
     let blocked_exit = if blocked > 0 { Exit::Blocked } else { Exit::Ok };
     if ops == 0 || args.dry_run {
-        if ctx.out.json {
-            print_json(ctx, &units, &[])?;
+        if cx.out.json {
+            print_json(cx, &units, &[])?;
         }
         return Ok(blocked_exit);
     }
@@ -130,19 +130,19 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
     if args.yes {
         if merges > 0 && !args.allow_merge {
             return refuse(
-                ctx,
+                cx,
                 &units,
                 format!("the plan merges {merges} merge request(s); add --allow-merge to confirm"),
             );
         }
         if deletes > 0 && !args.allow_delete {
             return refuse(
-                ctx,
+                cx,
                 &units,
                 format!("the plan deletes {deletes} item(s); add --allow-delete to confirm"),
             );
         }
-    } else if ui::interactive(ctx.global.no_input) {
+    } else if ui::interactive(cx.global.no_input) {
         if !ui::confirm(&format!("Push {ops} operation(s) to GitLab?"), false)? {
             return Err(ExitError::new(Exit::Error, "aborted; nothing was changed").into());
         }
@@ -157,66 +157,71 @@ pub fn run(ctx: &Ctx, args: PushArgs) -> Result<Exit> {
             return Err(ExitError::new(Exit::Error, "aborted; nothing was changed").into());
         }
     } else {
-        return refuse(ctx, &units, "confirmation required: re-run with --yes (and --allow-merge / --allow-delete if the plan needs them), or --dry-run".into());
+        return refuse(cx, &units, "confirmation required: re-run with --yes (and --allow-merge / --allow-delete if the plan needs them), or --dry-run".into());
     }
 
     let mut reports = Vec::new();
     for u in &units {
-        let store = u.ws.store()?;
-        let actx = ApplyCtx {
+        let store = u.workspace.store()?;
+        let actx = ApplyContext {
             client: &u.client,
             store: &store,
-            root: &u.ws.root,
+            root: &u.workspace.root,
             owner: u.owner,
             build: u.build,
         };
-        reports.push(ctx.block_on(execute(&actx, &u.plans)));
+        reports.push(cx.block_on(execute(&actx, &u.plans)));
     }
-    if ctx.out.json {
-        print_json(ctx, &units, &reports)?;
+    if cx.out.json {
+        print_json(cx, &units, &reports)?;
     } else {
-        ctx.out.text(&render_results(&units, &reports))?;
+        cx.out.text(&render_results(&units, &reports))?;
     }
     let failed = reports.iter().any(|r| r.any_failed() || r.any_skipped());
     Ok(if failed { Exit::Partial } else { blocked_exit })
 }
 
-fn refuse(ctx: &Ctx, units: &[Unit], why: String) -> Result<Exit> {
-    if ctx.out.json {
-        print_json(ctx, units, &[])?;
+fn refuse(cx: &CommandContext, units: &[Unit], why: String) -> Result<Exit> {
+    if cx.out.json {
+        print_json(cx, units, &[])?;
     }
     Err(ExitError::new(Exit::ConfirmationRequired, why).into())
 }
 
-fn print_json(ctx: &Ctx, units: &[Unit], reports: &[PushReport]) -> Result<()> {
-    let out: Vec<UnitOut> = units
+fn print_json(cx: &CommandContext, units: &[Unit], reports: &[PushReport]) -> Result<()> {
+    let out: Vec<UnitOutput> = units
         .iter()
         .enumerate()
-        .map(|(i, u)| UnitOut {
+        .map(|(i, u)| UnitOutput {
             workspace: &u.label,
-            dir: &u.ws.root,
+            dir: &u.workspace.root,
             plan: &u.plans,
             result: reports.get(i),
         })
         .collect();
-    ctx.out.json(&out)?;
+    cx.out.json(&out)?;
     Ok(())
 }
 
-fn plan_unit(ctx: &Ctx, ws: &Workspace, only: Option<&BTreeSet<String>>) -> Result<Option<Unit>> {
-    let chain = workspace::discover(&ws.root)?
-        .ok_or_else(|| ExitError::usage(format!("{} is not a workspace", ws.root.display())))?;
-    let store = ws.store()?;
+fn plan_unit(
+    cx: &CommandContext,
+    workspace: &Workspace,
+    only: Option<&BTreeSet<String>>,
+) -> Result<Option<Unit>> {
+    let chain = workspace::discover(&workspace.root)?.ok_or_else(|| {
+        ExitError::usage(format!("{} is not a workspace", workspace.root.display()))
+    })?;
+    let store = workspace.store()?;
     let label = store
-        .meta_get("project_path")?
-        .or(store.meta_get("group_path")?)
-        .unwrap_or_else(|| ws.root.display().to_string());
-    let owner = match (store.meta_get("project_id")?, store.meta_get("group_id")?) {
+        .meta("project_path")?
+        .or(store.meta("group_path")?)
+        .unwrap_or_else(|| workspace.root.display().to_string());
+    let owner = match (store.meta("project_id")?, store.meta("group_id")?) {
         (Some(p), _) => Owner::Project(p.parse()?),
         (None, Some(g)) => Owner::Group(g.parse()?),
         _ => return Ok(None),
     };
-    if crate::status::local_status(&ws.root, &store, None)?.is_empty() {
+    if crate::status::local_status(&workspace.root, &store, None)?.is_empty() {
         return Ok(None);
     }
     let cfg = Config::load(Some(&chain))?;
@@ -234,7 +239,7 @@ fn plan_unit(ctx: &Ctx, ws: &Workspace, only: Option<&BTreeSet<String>>) -> Resu
     let client = session::client(&cfg, &target, cred.token)?;
     let me = session::username(&chain, &target.host);
     let quick = cfg.str("push.quick_actions").unwrap_or("warn").to_string();
-    let plans = ctx.block_on(async {
+    let plans = cx.block_on(async {
         let md = meta::metadata(&client).await?;
         version::check_supported(&md.version, version::allow_unsupported_from_env())?;
         if let Some(tok) = meta::token_self(&client).await?
@@ -245,14 +250,14 @@ fn plan_unit(ctx: &Ctx, ws: &Workspace, only: Option<&BTreeSet<String>>) -> Resu
                 "the token is read-only (no `api` scope); create a token with `api` and run `gled auth login`",
             )));
         }
-        let pctx = PlanCtx::new(&client, &store, owner, me.clone(), md.enterprise, quick);
-        Ok(plan_workspace(&pctx, &ws.root, only).await?)
+        let pctx = PlanContext::new(&client, &store, owner, me.clone(), md.enterprise, quick);
+        Ok(plan_workspace(&pctx, &workspace.root, only).await?)
     })?;
     if plans.is_empty() {
         return Ok(None);
     }
     Ok(Some(Unit {
-        ws: ws.clone(),
+        workspace: workspace.clone(),
         label,
         client,
         owner,

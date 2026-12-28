@@ -1,6 +1,6 @@
 # SCENARIO-0003: An incremental pull finds comments on merged MRs
 
-- Test: `init_with_pull_and_incremental_comment_detection` in `tests/e2e.rs`
+- Test: `incremental_pull_finds_late_comments` in `tests/e2e.rs`
 
 ## Given
 

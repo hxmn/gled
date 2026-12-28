@@ -52,16 +52,16 @@ impl Type {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct KeyDef {
+pub struct ConfigKey {
     pub name: &'static str,
-    pub ty: Type,
+    pub value_type: Type,
     /// Canonical default value; `None` means unset by default.
     pub default: Option<&'static str>,
     pub scope: Scope,
     pub doc: &'static str,
 }
 
-impl KeyDef {
+impl ConfigKey {
     /// The `GLED_*` environment variable that overrides this key.
     pub fn env_var(&self) -> String {
         format!("GLED_{}", self.name.replace(['.', '-'], "_").to_uppercase())
@@ -69,122 +69,122 @@ impl KeyDef {
 }
 
 /// All known keys, sorted by name.
-pub const KEYS: &[KeyDef] = &[
-    KeyDef {
+pub const KEYS: &[ConfigKey] = &[
+    ConfigKey {
         name: "api.concurrency",
-        ty: Type::Int { min: 1, max: 64 },
+        value_type: Type::Int { min: 1, max: 64 },
         default: Some("8"),
         scope: Scope::Any,
         doc: "Maximum GitLab API requests in flight per host.",
     },
-    KeyDef {
+    ConfigKey {
         name: "api.timeout",
-        ty: Type::Duration,
+        value_type: Type::Duration,
         default: Some("30s"),
         scope: Scope::Any,
         doc: "Timeout for a single API request (`gled follow` uses at most 15s).",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.approvals",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("true"),
         scope: Scope::Any,
         doc: "Fetch MR approvals (one request per changed MR).",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.artifacts",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("false"),
         scope: Scope::Any,
         doc: "Download CI job artifact archives into `.gled/blobs/`. Artifact metadata is always synced.",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.ci_variable_values",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("false"),
         scope: Scope::Any,
         doc: "Also store CI/CD variable values (secrets!) in the database. By default only keys and flags are stored.",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.max_blob_size",
-        ty: Type::Size,
+        value_type: Type::Size,
         default: Some("100MiB"),
         scope: Scope::Any,
         doc: "Skip downloading artifacts or package files larger than this.",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.packages",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("false"),
         scope: Scope::Any,
         doc: "Download package files into `.gled/blobs/`. Package metadata is always synced.",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.pipelines.since",
-        ty: Type::DurationOrAll,
+        value_type: Type::DurationOrAll,
         default: Some("90d"),
         scope: Scope::Any,
         doc: "How far back to fetch pipelines and jobs (`all` for the full history).",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.resource_events",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("false"),
         scope: Scope::Any,
         doc: "Fetch label/state/milestone events of MRs and issues (richer flow reports, more requests).",
     },
-    KeyDef {
+    ConfigKey {
         name: "fetch.users",
-        ty: Type::Enum(&["members", "all"]),
+        value_type: Type::Enum(&["members", "all"]),
         default: Some("members"),
         scope: Scope::Any,
         doc: "`members`: project members plus users referenced by fetched data. `all`: every user (admin token, instance workspace).",
     },
-    KeyDef {
+    ConfigKey {
         name: "pull.jobs",
-        ty: Type::Int { min: 1, max: 32 },
+        value_type: Type::Int { min: 1, max: 32 },
         default: Some("4"),
         scope: Scope::Any,
         doc: "Projects pulled in parallel in a group or instance workspace.",
     },
-    KeyDef {
+    ConfigKey {
         name: "push.quick_actions",
-        ty: Type::Enum(&["warn", "block", "allow"]),
+        value_type: Type::Enum(&["warn", "block", "allow"]),
         default: Some("warn"),
         scope: Scope::Any,
         doc: "What to do when pushed text contains `/quick-action` lines, which GitLab executes.",
     },
-    KeyDef {
+    ConfigKey {
         name: "render.system_notes",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("false"),
         scope: Scope::Any,
         doc: "Render system notes (\"added label X\") in MR/issue files. They are always in the database.",
     },
-    KeyDef {
+    ConfigKey {
         name: "repo.path",
-        ty: Type::Path,
+        value_type: Type::Path,
         default: None,
         scope: Scope::Project,
         doc: "Path to a local git checkout of the project's source code (git integration).",
     },
-    KeyDef {
+    ConfigKey {
         name: "sync.reconcile_every",
-        ty: Type::Duration,
+        value_type: Type::Duration,
         default: Some("7d"),
         scope: Scope::Any,
         doc: "How often `pull` lists all ids to detect items deleted on the server.",
     },
-    KeyDef {
+    ConfigKey {
         name: "tls.ca_file",
-        ty: Type::Path,
+        value_type: Type::Path,
         default: None,
         scope: Scope::Any,
         doc: "PEM file with extra CA certificates, added to the system trust store.",
     },
-    KeyDef {
+    ConfigKey {
         name: "tls.insecure",
-        ty: Type::Bool,
+        value_type: Type::Bool,
         default: Some("false"),
         scope: Scope::Any,
         doc: "Disable TLS certificate verification. Dangerous; gled warns on every run.",
@@ -192,7 +192,7 @@ pub const KEYS: &[KeyDef] = &[
 ];
 
 /// Look up a key definition.
-pub fn get(name: &str) -> Option<&'static KeyDef> {
+pub fn get(name: &str) -> Option<&'static ConfigKey> {
     KEYS.iter().find(|k| k.name == name)
 }
 
@@ -205,10 +205,10 @@ pub fn suggest(name: &str) -> Option<&'static str> {
         .map(|(_, n)| n)
 }
 
-/// Validate `raw` for `def` and return its canonical text form. `cwd` resolves relative paths.
-pub fn validate(def: &KeyDef, raw: &str, cwd: &Path) -> Result<String, String> {
+/// Validate `raw` for `key_spec` and return its canonical text form. `current_dir` resolves relative paths.
+pub fn validate(key_spec: &ConfigKey, raw: &str, current_dir: &Path) -> Result<String, String> {
     let s = raw.trim();
-    match def.ty {
+    match key_spec.value_type {
         Type::Bool => parse_bool(s)
             .map(|b| b.to_string())
             .ok_or_else(|| format!("expected true or false, got {raw:?}")),
@@ -242,15 +242,15 @@ pub fn validate(def: &KeyDef, raw: &str, cwd: &Path) -> Result<String, String> {
             let abs = if p.is_absolute() {
                 p.to_path_buf()
             } else {
-                cwd.join(p)
+                current_dir.join(p)
             };
             Ok(normalize_path(&abs).display().to_string())
         }
     }
 }
 
-pub fn parse_bool(s: &str) -> Option<bool> {
-    match s.to_lowercase().as_str() {
+pub fn parse_bool(text: &str) -> Option<bool> {
+    match text.to_lowercase().as_str() {
         "true" | "yes" | "on" | "1" => Some(true),
         "false" | "no" | "off" | "0" => Some(false),
         _ => None,
@@ -258,9 +258,9 @@ pub fn parse_bool(s: &str) -> Option<bool> {
 }
 
 /// Parse a positive duration such as `30s`, `90d`, `7d8h`, `2w`.
-pub fn parse_duration(s: &str) -> Result<Duration, String> {
-    let d = humantime::parse_duration(s)
-        .map_err(|e| format!("invalid duration {s:?} ({e}); examples: 30s, 90d, 7d8h"))?;
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
+    let d = humantime::parse_duration(text)
+        .map_err(|e| format!("invalid duration {text:?} ({e}); examples: 30s, 90d, 7d8h"))?;
     if d.is_zero() {
         return Err("duration must be greater than zero".into());
     }
@@ -269,8 +269,8 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
 
 /// Parse a byte size: a number with an optional unit (B, KB/MB/GB = powers of 1000,
 /// KiB/MiB/GiB or K/M/G = powers of 1024).
-pub fn parse_size(s: &str) -> Result<u64, String> {
-    let s = s.trim();
+pub fn parse_size(text: &str) -> Result<u64, String> {
+    let s = text.trim();
     let split = s
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(s.len());
@@ -309,10 +309,10 @@ pub fn format_size(bytes: u64) -> String {
     format!("{bytes}B")
 }
 
-fn normalize_path(p: &Path) -> std::path::PathBuf {
+fn normalize_path(path: &Path) -> std::path::PathBuf {
     use std::path::Component;
     let mut out = std::path::PathBuf::new();
-    for c in p.components() {
+    for c in path.components() {
         match c {
             Component::CurDir => {}
             Component::ParentDir => {
@@ -324,10 +324,10 @@ fn normalize_path(p: &Path) -> std::path::PathBuf {
     out
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
+fn edit_distance(left: &str, right: &str) -> usize {
+    let b: Vec<char> = right.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
+    for (i, ca) in left.chars().enumerate() {
         let mut cur = vec![i + 1; b.len() + 1];
         for (j, &cb) in b.iter().enumerate() {
             let cost = usize::from(ca != cb);
@@ -359,7 +359,7 @@ pub fn markdown() -> String {
         s.push_str(&format!(
             "| `{}` | {} | {} | {} | `{}` | {} |\n",
             k.name,
-            k.ty.describe(),
+            k.value_type.describe(),
             k.default.map_or("unset".into(), |d| format!("`{d}`")),
             scope,
             k.env_var(),
@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn validators() {
+    fn values_are_validated_and_normalized() {
         let cwd = Path::new("/work/proj");
         let v = |name: &str, raw: &str| validate(get(name).unwrap(), raw, cwd);
         assert_eq!(v("fetch.artifacts", "YES").unwrap(), "true");
@@ -415,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn durations() {
+    fn compound_durations_are_parsed() {
         assert_eq!(
             parse_duration("7d8h").unwrap(),
             Duration::from_secs(7 * 86400 + 8 * 3600)
@@ -427,14 +427,14 @@ mod tests {
     }
 
     #[test]
-    fn suggestions() {
+    fn similar_keys_are_suggested() {
         assert_eq!(suggest("fetch.artifact"), Some("fetch.artifacts"));
         assert_eq!(suggest("repo.pth"), Some("repo.path"));
         assert_eq!(suggest("totally.unrelated.key"), None);
     }
 
     #[test]
-    fn env_var_names() {
+    fn env_var_name_follows_the_key() {
         assert_eq!(
             get("fetch.pipelines.since").unwrap().env_var(),
             "GLED_FETCH_PIPELINES_SINCE"

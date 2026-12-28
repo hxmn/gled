@@ -15,13 +15,13 @@ pub struct Pager {
 }
 
 impl Pager {
-    pub(crate) fn new(client: Client, mut req: Request) -> Self {
-        if !req.has_query("per_page") {
-            req.set_query("per_page", "100".into());
+    pub(crate) fn new(client: Client, mut request: Request) -> Self {
+        if !request.has_query("per_page") {
+            request.set_query("per_page", "100".into());
         }
         Self {
             client,
-            next: Some(req),
+            next: Some(request),
             pages: 0,
         }
     }

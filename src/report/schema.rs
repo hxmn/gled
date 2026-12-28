@@ -41,7 +41,7 @@ pub const VIEWS: &[(&str, &str)] = &[
 /// `(column, declared type)` of a view.
 pub fn columns(store: &Store, view: &str) -> Result<Vec<(String, String)>> {
     let mut stmt = store
-        .conn()
+        .connection()
         .prepare(&format!("PRAGMA table_info({view})"))?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -86,7 +86,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let st = Store::open(&dir.path().join("db")).unwrap();
         for (v, _) in VIEWS {
-            st.conn()
+            st.connection()
                 .prepare(&format!("SELECT * FROM {v}"))
                 .unwrap_or_else(|e| panic!("{v}: {e}"));
             assert!(!columns(&st, v).unwrap().is_empty(), "{v}");

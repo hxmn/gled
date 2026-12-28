@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 pub use app::{App, Effect, Setup};
 
-use super::engine::{Command, Msg};
+use super::engine::{Command, Message};
 
 /// Check that crossterm can read keys from this terminal.
 ///
@@ -29,8 +29,8 @@ pub fn input_available() -> std::io::Result<()> {
 /// Run the TUI until `q`, Ctrl-C or `stop_after`.
 pub async fn run(
     mut app: App,
-    mut rx: mpsc::Receiver<Msg>,
-    cmds: mpsc::Sender<Command>,
+    mut messages: mpsc::Receiver<Message>,
+    commands: mpsc::Sender<Command>,
     stop_after: Option<Duration>,
 ) -> anyhow::Result<()> {
     // Writing to stderr would garble the screen (ADR-0021).
@@ -58,11 +58,11 @@ pub async fn run(
                 Some(Err(e)) => break Err(e.into()),
                 None => break Ok(()),
             },
-            msg = rx.recv() => match msg {
+            msg = messages.recv() => match msg {
                 Some(m) => {
-                    app.on_msg(m);
-                    while let Ok(m) = rx.try_recv() {
-                        app.on_msg(m);
+                    app.on_message(m);
+                    while let Ok(m) = messages.try_recv() {
+                        app.on_message(m);
                     }
                 }
                 None => break Ok(()),
@@ -70,7 +70,7 @@ pub async fn run(
             _ = tick.tick() => app.on_tick(),
         }
         for c in std::mem::take(&mut app.outbox) {
-            let _ = cmds.send(c).await;
+            let _ = commands.send(c).await;
         }
         for e in std::mem::take(&mut app.effects) {
             if let Err(msg) = effect(&e) {
@@ -86,9 +86,9 @@ pub async fn run(
     result
 }
 
-fn effect(e: &Effect) -> Result<(), String> {
+fn effect(effect: &Effect) -> Result<(), String> {
     let mut out = std::io::stdout();
-    match e {
+    match effect {
         Effect::Bell => {
             let _ = out.write_all(b"\x07");
         }
@@ -115,22 +115,22 @@ fn effect(e: &Effect) -> Result<(), String> {
     Ok(())
 }
 
-fn base64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
         let n = (c[0] as u32) << 16
             | (*c.get(1).unwrap_or(&0) as u32) << 8
             | *c.get(2).unwrap_or(&0) as u32;
-        s.push(T[(n >> 18) as usize & 63] as char);
-        s.push(T[(n >> 12) as usize & 63] as char);
+        s.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        s.push(ALPHABET[(n >> 12) as usize & 63] as char);
         s.push(if c.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
+            ALPHABET[(n >> 6) as usize & 63] as char
         } else {
             '='
         });
         s.push(if c.len() > 2 {
-            T[n as usize & 63] as char
+            ALPHABET[n as usize & 63] as char
         } else {
             '='
         });

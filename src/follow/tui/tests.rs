@@ -10,7 +10,7 @@ use ratatui::backend::TestBackend;
 use super::app::{App, Focus, Mode, Popup, Setup};
 use super::theme::Theme;
 use super::ui;
-use crate::follow::engine::{ActionReq, Command, LogChunk, Msg, Status};
+use crate::follow::engine::{ActionRequest, Command, LogChunk, Message, Status};
 use crate::follow::{Filters, FollowEvent, Kind, State};
 
 fn setup(ascii: bool) -> Setup {
@@ -30,7 +30,7 @@ fn setup(ascii: bool) -> Setup {
     }
 }
 
-fn ev(key: &str, kind: Kind, state: State, summary: &str, at: &str) -> FollowEvent {
+fn event(key: &str, kind: Kind, state: State, summary: &str, at: &str) -> FollowEvent {
     let id: i64 = key.rsplit(':').next().unwrap().parse().unwrap_or(1);
     FollowEvent {
         key: key.into(),
@@ -55,49 +55,49 @@ fn ev(key: &str, kind: Kind, state: State, summary: &str, at: &str) -> FollowEve
 
 fn sample() -> Vec<FollowEvent> {
     vec![
-        ev(
+        event(
             "ev:1",
             Kind::Issue,
             State::Info,
             "#77 opened by dave: Broken link on install page",
             "14:00:33",
         ),
-        ev(
+        event(
             "ev:2",
             Kind::Push,
             State::Info,
             "alice pushed 3 commits to feat/login: \"Add login form\"",
             "14:01:02",
         ),
-        ev(
+        event(
             "ev:3",
             Kind::Mr,
             State::Ok,
             "!44 merged by carol into main",
             "14:01:40",
         ),
-        ev(
+        event(
             "ev:4",
             Kind::Comment,
             State::Info,
             "!45 bob: Should this be async?",
             "14:01:58",
         ),
-        ev(
+        event(
             "job:9124",
             Kind::Job,
             State::Running,
             "build #9124 running · feat/login · 0m41s",
             "14:02:11",
         ),
-        ev(
+        event(
             "pipeline:812",
             Kind::Pipeline,
             State::Running,
             "#812 running · feat/login · 4/9 jobs",
             "14:02:20",
         ),
-        ev(
+        event(
             "job:9123",
             Kind::Job,
             State::Failed,
@@ -110,9 +110,9 @@ fn sample() -> Vec<FollowEvent> {
 fn app(ascii: bool) -> App {
     let mut a = App::new(setup(ascii), Filters::default());
     a.now = Some("2026-10-22T14:02:31Z".parse().unwrap());
-    a.tz = jiff::tz::TimeZone::UTC;
-    a.on_msg(Msg::Events(sample()));
-    a.on_msg(Msg::Status(Status {
+    a.time_zone = jiff::tz::TimeZone::UTC;
+    a.on_message(Message::Events(sample()));
+    a.on_message(Message::Status(Status {
         tick: 1,
         requests: 42,
         projects: 3,
@@ -121,19 +121,19 @@ fn app(ascii: bool) -> App {
     a
 }
 
-fn key(a: &mut App, code: KeyCode) {
-    a.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+fn key(app: &mut App, code: KeyCode) {
+    app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
-fn keys(a: &mut App, s: &str) {
-    for c in s.chars() {
-        key(a, KeyCode::Char(c));
+fn keys(app: &mut App, keys: &str) {
+    for c in keys.chars() {
+        key(app, KeyCode::Char(c));
     }
 }
 
-fn render(a: &mut App, w: u16, h: u16) -> String {
-    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-    t.draw(|f| ui::draw(f, a)).unwrap();
+fn render(app: &mut App, width: u16, height: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(width, height)).unwrap();
+    t.draw(|f| ui::draw(f, app)).unwrap();
     t.backend().to_string()
 }
 
@@ -147,25 +147,25 @@ test login::rejects_bad_password ... FAILED\n\
 \x1b[31;1mERROR: Job failed: exit code 101\x1b[0;m\n";
 
 #[test]
-fn main_screen() {
+fn main_screen_shows_the_stream() {
     let mut a = app(false);
     insta::assert_snapshot!(render(&mut a, 100, 16));
 }
 
 #[test]
-fn ascii_screen() {
+fn ascii_mode_uses_only_ascii_symbols() {
     let mut a = app(true);
     insta::assert_snapshot!(render(&mut a, 80, 12));
 }
 
 #[test]
-fn log_split() {
+fn opening_a_job_splits_the_screen() {
     let mut a = app(false);
     keys(&mut a, " ");
     let label = a.labels.get("job:9123").unwrap().to_string();
     keys(&mut a, &label);
     assert_eq!(a.focus, Focus::Log);
-    a.on_msg(Msg::Log(LogChunk {
+    a.on_message(Message::Log(LogChunk {
         job_id: 9123,
         text: LOG.into(),
         status: "failed".into(),
@@ -175,14 +175,14 @@ fn log_split() {
 }
 
 #[test]
-fn help_overlay() {
+fn question_mark_opens_the_help() {
     let mut a = app(false);
     key(&mut a, KeyCode::Char('?'));
     insta::assert_snapshot!(render(&mut a, 100, 30));
 }
 
 #[test]
-fn confirm_dialog() {
+fn retry_asks_for_confirmation() {
     let mut a = app(false);
     key(&mut a, KeyCode::Char('r'));
     insta::assert_snapshot!(render(&mut a, 100, 16));
@@ -242,7 +242,7 @@ fn actions_ask_first() {
     assert!(a.popup.is_none() && a.outbox.is_empty());
     key(&mut a, KeyCode::Char('r'));
     key(&mut a, KeyCode::Char('y'));
-    assert_eq!(a.outbox, [Command::Act(ActionReq::RetryJob(7, 9123))]);
+    assert_eq!(a.outbox, [Command::Act(ActionRequest::RetryJob(7, 9123))]);
 
     a.outbox.clear();
     while a.selected().map(|e| e.kind) != Some(Kind::Mr) {
@@ -255,8 +255,8 @@ fn actions_ask_first() {
     key(&mut a, KeyCode::Char('y'));
     assert_eq!(
         a.outbox,
-        [Command::Act(ActionReq::Merge {
-            pid: 7,
+        [Command::Act(ActionRequest::Merge {
+            project_id: 7,
             iid: 44,
             squash: true,
             remove_source_branch: false
@@ -269,8 +269,8 @@ fn actions_ask_first() {
     key(&mut a, KeyCode::Enter);
     assert_eq!(
         a.outbox,
-        [Command::Act(ActionReq::Comment {
-            pid: 7,
+        [Command::Act(ActionRequest::Comment {
+            project_id: 7,
             on: Kind::Mr,
             iid: 44,
             body: "looks good".into()
@@ -284,10 +284,10 @@ fn actions_ask_first() {
     key(&mut a, KeyCode::Enter);
     assert_eq!(
         a.outbox,
-        [Command::Act(ActionReq::RunPipeline {
-            pid: 7,
+        [Command::Act(ActionRequest::RunPipeline {
+            project_id: 7,
             git_ref: "main".into(),
-            vars: vec![("DEPLOY".into(), "1".into())]
+            variables: vec![("DEPLOY".into(), "1".into())]
         })]
     );
 }
@@ -298,7 +298,7 @@ fn selection_stays_put_while_events_arrive() {
     keys(&mut a, "jj");
     let key_before = a.selected().unwrap().key.clone();
     assert!(!a.live);
-    a.on_msg(Msg::Events(vec![ev(
+    a.on_message(Message::Events(vec![event(
         "ev:9",
         Kind::Issue,
         State::Info,
@@ -317,7 +317,7 @@ fn ci_rows_update_in_place_and_ring_on_failure() {
     let mut a = app(false);
     let before = a.rows.len();
     let label = a.labels.get("job:9124").unwrap().to_string();
-    a.on_msg(Msg::Events(vec![ev(
+    a.on_message(Message::Events(vec![event(
         "job:9124",
         Kind::Job,
         State::Failed,
@@ -342,7 +342,7 @@ fn ci_rows_update_in_place_and_ring_on_failure() {
 fn pause_holds_events() {
     let mut a = app(false);
     keys(&mut a, "p");
-    a.on_msg(Msg::Events(vec![ev(
+    a.on_message(Message::Events(vec![event(
         "ev:9",
         Kind::Issue,
         State::Info,
@@ -356,10 +356,10 @@ fn pause_holds_events() {
 }
 
 #[test]
-fn log_panel_keys() {
+fn log_panel_handles_its_keys() {
     let mut a = app(false);
     key(&mut a, KeyCode::Enter);
-    a.on_msg(Msg::Log(LogChunk {
+    a.on_message(Message::Log(LogChunk {
         job_id: 9123,
         text: LOG.into(),
         status: "failed".into(),
@@ -392,10 +392,10 @@ fn log_panel_keys() {
 #[test]
 fn vars_parse() {
     assert_eq!(
-        super::app::parse_vars("A=1, B=two").unwrap(),
+        super::app::parse_variables("A=1, B=two").unwrap(),
         [("A".into(), "1".into()), ("B".into(), "two".into())]
     );
-    assert!(super::app::parse_vars("oops").is_err());
+    assert!(super::app::parse_variables("oops").is_err());
 }
 
 #[test]
@@ -405,11 +405,11 @@ fn base64_encodes() {
     assert_eq!(super::base64(b"a"), "YQ==");
 }
 
-fn open_failed_job(a: &mut App) {
-    keys(a, " ");
-    let label = a.labels.get("job:9123").unwrap().to_string();
-    keys(a, &label);
-    assert_eq!(a.focus, Focus::Log);
+fn open_failed_job(app: &mut App) {
+    keys(app, " ");
+    let label = app.labels.get("job:9123").unwrap().to_string();
+    keys(app, &label);
+    assert_eq!(app.focus, Focus::Log);
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn debug_lines_are_bounded() {
 }
 
 #[test]
-fn debug_pane() {
+fn debug_pane_shows_captured_lines() {
     let mut a = app(false);
     a.push_debug([
         "14:02:30.101 DEBUG poll #1: start".to_string(),
@@ -447,7 +447,7 @@ fn log_error_replaces_fetching_and_reopen_rewatches() {
     let mut a = app(false);
     open_failed_job(&mut a);
     a.outbox.clear();
-    a.on_msg(Msg::LogError {
+    a.on_message(Message::LogError {
         job_id: 9123,
         error: "job status: GET …/jobs/9123: 403 Forbidden".into(),
         retrying: false,
@@ -473,7 +473,7 @@ fn retrying_log_error_does_not_rewatch_and_clears_on_success() {
     let mut a = app(false);
     open_failed_job(&mut a);
     a.outbox.clear();
-    a.on_msg(Msg::LogError {
+    a.on_message(Message::LogError {
         job_id: 9123,
         error: "job status: no answer within 15s".into(),
         retrying: true,
@@ -482,7 +482,7 @@ fn retrying_log_error_does_not_rewatch_and_clears_on_success() {
     key(&mut a, KeyCode::Esc);
     open_failed_job(&mut a);
     assert!(a.outbox.is_empty());
-    a.on_msg(Msg::Log(LogChunk {
+    a.on_message(Message::Log(LogChunk {
         job_id: 9123,
         text: LOG.into(),
         status: "failed".into(),
@@ -494,7 +494,7 @@ fn retrying_log_error_does_not_rewatch_and_clears_on_success() {
 #[test]
 fn late_events_take_their_place_in_time() {
     let mut a = app(false);
-    a.on_msg(Msg::Events(vec![ev(
+    a.on_message(Message::Events(vec![event(
         "ev:9",
         Kind::Push,
         State::Info,
@@ -511,7 +511,7 @@ fn late_events_take_their_place_in_time() {
 #[test]
 fn rows_from_another_day_show_the_date() {
     let mut a = app(false);
-    let mut old = ev(
+    let mut old = event(
         "ev:8",
         Kind::Push,
         State::Info,
@@ -519,7 +519,7 @@ fn rows_from_another_day_show_the_date() {
         "18:42:55",
     );
     old.at = "2026-10-21T18:42:55Z".into();
-    a.on_msg(Msg::Events(vec![old]));
+    a.on_message(Message::Events(vec![old]));
     assert_eq!(a.time("2026-10-21T18:42:55Z"), "Oct 21 18:42");
     assert_eq!(a.time("2026-10-22T14:01:02Z"), "14:01:02");
     insta::assert_snapshot!(render(&mut a, 100, 16));

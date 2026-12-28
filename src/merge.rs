@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::doc::{Document, Thread};
 
 pub const MARKER_LOCAL: &str = "<<<<<<< local";
-pub const MARKER_SEP: &str = "=======";
+pub const MARKER_SEPARATOR: &str = "=======";
 pub const MARKER_REMOTE: &str = ">>>>>>> remote";
 
 /// Result of merging one document.
@@ -115,7 +115,7 @@ fn conflict_value<T: serde::Serialize>(local: T, remote: T) -> Value {
 }
 
 /// Merge `local` edits onto `remote`, both descending from `base`.
-pub fn merge_docs(base: &Document, local: &Document, remote: &Document) -> Merged {
+pub fn merge_documents(base: &Document, local: &Document, remote: &Document) -> Merged {
     let mut doc = remote.clone();
     let mut conflicts: Map<String, Value> = match &local.conflicts {
         Some(Value::Object(m)) => m.clone(),
@@ -213,10 +213,11 @@ pub fn merge_docs(base: &Document, local: &Document, remote: &Document) -> Merge
 }
 
 /// Whether a parsed document still has unresolved conflicts.
-pub fn doc_has_conflicts(d: &Document) -> bool {
-    d.conflicts.is_some()
-        || has_markers(&d.description)
-        || d.threads
+pub fn has_conflict_blocks(document: &Document) -> bool {
+    document.conflicts.is_some()
+        || has_markers(&document.description)
+        || document
+            .threads
             .iter()
             .any(|t| has_markers(&t.reply) || t.notes.iter().any(|n| has_markers(&n.body)))
 }
@@ -226,7 +227,7 @@ mod tests {
     use super::*;
     use crate::doc::{Kind, Note};
 
-    fn doc() -> Document {
+    fn document() -> Document {
         Document {
             kind: Some(Kind::Mr),
             iid: Some(1),
@@ -254,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn scalar_table() {
+    fn scalars_conflict_only_when_both_sides_changed() {
         let cases = [
             ("T", "T", "T", "T", false),
             ("T", "L", "T", "L", false),
@@ -263,11 +264,11 @@ mod tests {
             ("T", "L", "R", "L", true),
         ];
         for (b, l, r, want, conflict) in cases {
-            let (mut base, mut local, mut remote) = (doc(), doc(), doc());
+            let (mut base, mut local, mut remote) = (document(), document(), document());
             base.title = b.into();
             local.title = l.into();
             remote.title = r.into();
-            let m = merge_docs(&base, &local, &remote);
+            let m = merge_documents(&base, &local, &remote);
             assert_eq!(m.doc.title, want, "{b}/{l}/{r}");
             assert_eq!(!m.conflicts.is_empty(), conflict, "{b}/{l}/{r}");
             if conflict {
@@ -280,44 +281,44 @@ mod tests {
     }
 
     #[test]
-    fn option_scalars_and_bools() {
-        let (base, mut local, mut remote) = (doc(), doc(), doc());
+    fn options_and_bools_merge_like_scalars() {
+        let (base, mut local, mut remote) = (document(), document(), document());
         local.milestone = None;
         remote.draft = true;
-        let m = merge_docs(&base, &local, &remote);
+        let m = merge_documents(&base, &local, &remote);
         assert_eq!(m.doc.milestone, None);
         assert!(m.doc.draft);
         assert!(!m.has_conflicts());
     }
 
     #[test]
-    fn sets_apply_both_sides() {
-        let (base, mut local, mut remote) = (doc(), doc(), doc());
+    fn sets_apply_the_changes_of_both_sides() {
+        let (base, mut local, mut remote) = (document(), document(), document());
         local.labels = vec!["a".into(), "c".into()];
         remote.labels = vec!["a".into(), "b".into(), "d".into()];
-        let m = merge_docs(&base, &local, &remote);
+        let m = merge_documents(&base, &local, &remote);
         assert_eq!(m.doc.labels, ["a", "d", "c"]);
-        let mut l2 = doc();
+        let mut l2 = document();
         l2.labels = vec!["a".into()];
-        let mut r2 = doc();
+        let mut r2 = document();
         r2.labels = vec!["a".into()];
-        assert_eq!(merge_docs(&base, &l2, &r2).doc.labels, ["a"]);
+        assert_eq!(merge_documents(&base, &l2, &r2).doc.labels, ["a"]);
     }
 
     #[test]
-    fn text_merges_and_conflicts() {
-        let (base, mut local, mut remote) = (doc(), doc(), doc());
+    fn text_merges_by_line_and_marks_conflicts() {
+        let (base, mut local, mut remote) = (document(), document(), document());
         local.description = "line 1 local\nline 2\nline 3".into();
         remote.description = "line 1\nline 2\nline 3 remote".into();
-        let m = merge_docs(&base, &local, &remote);
+        let m = merge_documents(&base, &local, &remote);
         assert_eq!(m.doc.description, "line 1 local\nline 2\nline 3 remote");
         assert!(!m.has_conflicts());
 
-        let mut local = doc();
+        let mut local = document();
         local.description = "line 1\nline 2 LOCAL\nline 3".into();
-        let mut remote = doc();
+        let mut remote = document();
         remote.description = "line 1\nline 2 REMOTE\nline 3".into();
-        let m = merge_docs(&base, &local, &remote);
+        let m = merge_documents(&base, &local, &remote);
         assert_eq!(m.text_conflicts, ["description"]);
         assert!(m.doc.description.contains(MARKER_LOCAL));
         assert!(
@@ -326,22 +327,22 @@ mod tests {
                 .contains("line 2 LOCAL\n=======\nline 2 REMOTE")
         );
         assert!(m.doc.description.contains(MARKER_REMOTE));
-        assert!(doc_has_conflicts(&m.doc));
+        assert!(has_conflict_blocks(&m.doc));
         let text = crate::doc::render(&m.doc);
-        assert!(doc_has_conflicts(
+        assert!(has_conflict_blocks(
             &crate::doc::parse(Kind::Mr, &text).unwrap()
         ));
     }
 
     #[test]
     fn threads_carry_local_work() {
-        let base = doc();
-        let mut local = doc();
+        let base = document();
+        let mut local = document();
         local.threads[0].reply = "my reply".into();
         local.threads[0].resolved = true;
         local.threads[0].notes[0].body = "note edited".into();
         local.new_comments = vec!["new one".into()];
-        let mut remote = doc();
+        let mut remote = document();
         remote.threads.push(Thread {
             id: "t2".into(),
             resolvable: false,
@@ -350,7 +351,7 @@ mod tests {
             notes: vec![],
             reply: String::new(),
         });
-        let m = merge_docs(&base, &local, &remote);
+        let m = merge_documents(&base, &local, &remote);
         let t = &m.doc.threads[0];
         assert_eq!(t.reply, "my reply");
         assert!(t.resolved);
@@ -358,19 +359,19 @@ mod tests {
         assert_eq!(m.doc.threads.len(), 2);
         assert_eq!(m.doc.new_comments, ["new one"]);
 
-        let mut remote = doc();
+        let mut remote = document();
         remote.threads.clear();
-        let m = merge_docs(&base, &local, &remote);
+        let m = merge_documents(&base, &local, &remote);
         assert_eq!(m.doc.new_comments, ["new one", "my reply"]);
         assert_eq!(m.warnings.len(), 1);
     }
 
     #[test]
     fn existing_conflicts_block_is_kept() {
-        let base = doc();
-        let mut local = doc();
+        let base = document();
+        let mut local = document();
         local.conflicts = Some(json!({"milestone": {"local": "v1", "remote": "v2"}}));
-        let m = merge_docs(&base, &local, &doc());
+        let m = merge_documents(&base, &local, &document());
         assert!(m.doc.conflicts.unwrap().get("milestone").is_some());
     }
 }

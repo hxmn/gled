@@ -1,6 +1,6 @@
 //! glab-like commands against a mock GitLab (PLAN-0012).
 
-mod common;
+mod harness;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,20 +10,20 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
     server: MockServer,
 }
 
-impl T {
+impl Harness {
     async fn new() -> Self {
         let server = MockServer::start().await;
-        common::mount_fixtures(&server).await;
+        harness::mount_fixtures(&server).await;
         for (list, kind) in [
             ("merge_requests.json", "merge_requests"),
             ("issues.json", "issues"),
         ] {
-            for item in common::fixture(list).as_array().unwrap() {
+            for item in harness::fixture(list).as_array().unwrap() {
                 Mock::given(method("GET"))
                     .and(path(format!("/api/v4/projects/1/{kind}/{}", item["iid"])))
                     .respond_with(ResponseTemplate::new(200).set_body_json(item.clone()))
@@ -42,17 +42,20 @@ impl T {
                 .await;
         }
         let tmp = tempfile::tempdir().unwrap();
-        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
-        let t = Self { tmp, server };
+        harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        let t = Self {
+            tempdir: tmp,
+            server,
+        };
         assert!(t.gled().arg("pull").output().unwrap().status.success());
         t
     }
-    fn ws(&self) -> PathBuf {
-        self.tmp.path().join("web")
+    fn workspace(&self) -> PathBuf {
+        self.tempdir.path().join("web")
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
-        c.arg("-C").arg(self.ws()).arg("--no-input");
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
+        c.arg("-C").arg(self.workspace()).arg("--no-input");
         c
     }
     fn json(&self, args: &[&str]) -> (Option<i32>, Value) {
@@ -73,13 +76,13 @@ impl T {
     }
 }
 
-fn body(r: &Request) -> Value {
-    serde_json::from_slice(&r.body).unwrap_or(Value::Null)
+fn body(request: &Request) -> Value {
+    serde_json::from_slice(&request.body).unwrap_or(Value::Null)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_and_view_are_local() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     let (_, v) = t.json(&["mr", "list"]);
     let iids: Vec<i64> = v
         .as_array()
@@ -124,7 +127,7 @@ async fn list_and_view_are_local() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actions_confirm_and_send_the_right_requests() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.gled().args(["mr", "approve", "1"]).assert().code(3);
     t.gled().args(["mr", "merge", "1"]).assert().code(3);
     assert!(t.writes().await.is_empty());
@@ -191,13 +194,13 @@ async fn actions_confirm_and_send_the_right_requests() {
         body(&w[4])["variables"],
         json!([{"key": "A", "value": "1", "variable_type": "env_var"}, {"key": "B", "value": "x=y", "variable_type": "env_var"}])
     );
-    let store = gled::store::Store::open(&t.ws().join(".gled/gled.db")).unwrap();
+    let store = gled::store::Store::open(&t.workspace().join(".gled/gled.db")).unwrap();
     assert_eq!(store.count("oplog").unwrap(), 7);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn job_log_follows_until_finished() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/jobs/42/trace"))
         .respond_with(ResponseTemplate::new(200).set_body_string("step 1\n"))
@@ -252,12 +255,12 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn git_checkout_and_create() {
-    let t = T::new().await;
-    let remote = t.tmp.path().join("remote.git");
-    let clone = t.tmp.path().join("clone");
+async fn checkout_and_create_use_the_local_clone() {
+    let t = Harness::new().await;
+    let remote = t.tempdir.path().join("remote.git");
+    let clone = t.tempdir.path().join("clone");
     git(
-        t.tmp.path(),
+        t.tempdir.path(),
         &[
             "init",
             "-q",
@@ -268,7 +271,7 @@ async fn git_checkout_and_create() {
         ],
     );
     git(
-        t.tmp.path(),
+        t.tempdir.path(),
         &[
             "clone",
             "-q",
@@ -370,12 +373,16 @@ async fn git_checkout_and_create() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("feat/new"));
-    assert!(t.ws().join("mrs/active/9-add-the-new-thing.md").is_file());
+    assert!(
+        t.workspace()
+            .join("mrs/active/9-add-the-new-thing.md")
+            .is_file()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn job_log_follow_times_out() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/jobs/43/trace"))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))

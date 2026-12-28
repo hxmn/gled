@@ -6,8 +6,8 @@ use anyhow::Result;
 use clap::Args;
 use serde::Serialize;
 
-use super::Ctx;
-use super::status::workspace_rel;
+use super::CommandContext;
+use super::status::relative_path;
 use crate::changes::{Change, ListChange};
 use crate::exit::{Exit, ExitError};
 use crate::session::{self, Target};
@@ -20,7 +20,7 @@ pub struct DiffArgs {
 }
 
 #[derive(Serialize)]
-struct Out<'a> {
+struct DiffOutput<'a> {
     path: &'a str,
     code: char,
     summary: &'a str,
@@ -49,8 +49,8 @@ fn indent(text: &str) -> String {
         .join("\n")
 }
 
-pub fn run(ctx: &Ctx, args: DiffArgs) -> Result<Exit> {
-    let chain = ctx.require_chain()?;
+pub fn run(cx: &CommandContext, args: DiffArgs) -> Result<Exit> {
+    let chain = cx.require_chain()?;
     let ws = chain.current.clone();
     let store = ws.store()?;
     let me = chain
@@ -63,7 +63,7 @@ pub fn run(ctx: &Ctx, args: DiffArgs) -> Result<Exit> {
     } else {
         let mut v = Vec::new();
         for p in &args.paths {
-            let (rel, _) = workspace_rel(ctx, &ws.root, p).ok_or_else(|| {
+            let (rel, _) = relative_path(cx, &ws.root, p).ok_or_else(|| {
                 ExitError::usage(format!("{} is outside the workspace", p.display()))
             })?;
             match all.iter().find(|e| e.path == rel) {
@@ -81,7 +81,7 @@ pub fn run(ctx: &Ctx, args: DiffArgs) -> Result<Exit> {
         if e.kind == "wiki"
             && e.code != 'A'
             && e.code != 'D'
-            && let Some(row) = store.doc_by_path(&e.path)?
+            && let Some(row) = store.document_by_path(&e.path)?
         {
             let base: serde_json::Value = serde_json::from_str(&row.base).unwrap_or_default();
             let current = std::fs::read_to_string(ws.root.join(&e.path)).unwrap_or_default();
@@ -148,7 +148,7 @@ pub fn run(ctx: &Ctx, args: DiffArgs) -> Result<Exit> {
         if let Some(p) = &wiki_patch {
             text.push(indent(p));
         }
-        outs.push(Out {
+        outs.push(DiffOutput {
             path: &e.path,
             code: e.code,
             summary: &e.summary,
@@ -157,12 +157,12 @@ pub fn run(ctx: &Ctx, args: DiffArgs) -> Result<Exit> {
             patch: wiki_patch,
         });
     }
-    if ctx.out.json {
-        ctx.out.json(&outs)?;
+    if cx.out.json {
+        cx.out.json(&outs)?;
     } else if text.is_empty() {
-        ctx.out.text("No local changes.")?;
+        cx.out.text("No local changes.")?;
     } else {
-        ctx.out.text(&text.join("\n"))?;
+        cx.out.text(&text.join("\n"))?;
     }
     Ok(Exit::Ok)
 }

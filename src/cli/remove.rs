@@ -10,7 +10,7 @@ use indicatif::ProgressBar;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Ctx, progress};
+use super::{CommandContext, progress};
 use crate::api::endpoints::write as w;
 use crate::api::{Client, Request};
 use crate::auth;
@@ -18,7 +18,7 @@ use crate::config::{Config, registry};
 use crate::exit::{Exit, ExitError};
 use crate::output::human_size;
 use crate::remove::{
-    self, ArtifactOpts, ArtifactSelection, Deleted, PackageOpts, PackageSelection, SizeSource,
+    self, ArtifactOptions, ArtifactSelection, Deleted, PackageOptions, PackageSelection, SizeSource,
 };
 use crate::session::{self, Target};
 use crate::ui;
@@ -30,7 +30,7 @@ pub(super) const SCAN: &str = "{spinner} [{elapsed}] {prefix}{wide_msg}";
 pub(super) const DELETE: &str = "{spinner} [{elapsed}] [{bar:25}] {pos}/{len} ETA {eta} {wide_msg}";
 
 #[derive(Debug, Subcommand)]
-pub enum RemoveCmd {
+pub enum RemoveCommand {
     /// Delete CI/CD job artifacts older than a duration (job logs are kept)
     Artifacts(ArtifactArgs),
     /// Delete package versions older than a duration
@@ -38,7 +38,7 @@ pub enum RemoveCmd {
 }
 
 #[derive(Debug, Args)]
-pub struct Common {
+pub struct RemoveArgs {
     /// Age threshold, e.g. 7d, 7d8h, 2w, 36h
     #[arg(long, value_name = "DURATION")]
     pub older_than: String,
@@ -53,7 +53,7 @@ pub struct Common {
 #[derive(Debug, Args)]
 pub struct ArtifactArgs {
     #[command(flatten)]
-    pub common: Common,
+    pub shared: RemoveArgs,
     /// Only jobs whose ref matches GLOB; a leading ! inverts it (--ref '!main')
     #[arg(long = "ref", value_name = "GLOB")]
     pub git_ref: Option<String>,
@@ -68,7 +68,7 @@ pub struct ArtifactArgs {
 #[derive(Debug, Args)]
 pub struct PackageArgs {
     #[command(flatten)]
-    pub common: Common,
+    pub shared: RemoveArgs,
     /// Only this package type (generic, npm, maven, pypi, ...)
     #[arg(long = "type", value_name = "TYPE")]
     pub package_type: Option<String>,
@@ -91,28 +91,28 @@ pub struct PackageArgs {
 // GitLab hides these statuses unless a request asks for them (ADR-0018).
 const HIDDEN_STATUSES: [&str; 3] = ["hidden", "processing", "pending_destruction"];
 
-enum Sel {
+enum Selection {
     Artifacts(ArtifactSelection),
     Packages(PackageSelection),
 }
 
 struct Unit {
     label: String,
-    ws: Workspace,
+    workspace: Workspace,
     client: Client,
-    pid: u64,
-    sel: Sel,
+    project_id: u64,
+    selection: Selection,
     sizes: SizeSource,
 }
 
 impl Unit {
     fn count_size(&self) -> (usize, u64) {
-        match &self.sel {
-            Sel::Artifacts(s) => (
+        match &self.selection {
+            Selection::Artifacts(s) => (
                 s.candidates.len(),
                 s.candidates.iter().map(|c| c.size).sum(),
             ),
-            Sel::Packages(s) => (
+            Selection::Packages(s) => (
                 s.candidates.len(),
                 s.candidates.iter().map(|c| c.size).sum(),
             ),
@@ -121,7 +121,7 @@ impl Unit {
 }
 
 #[derive(Serialize)]
-struct UnitOut<'a> {
+struct UnitOutput<'a> {
     project: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     artifacts: Option<&'a ArtifactSelection>,
@@ -131,10 +131,10 @@ struct UnitOut<'a> {
     result: Option<&'a Deleted>,
 }
 
-pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
-    let common = match &cmd {
-        RemoveCmd::Artifacts(a) => &a.common,
-        RemoveCmd::Packages(p) => &p.common,
+pub fn run(cx: &CommandContext, command: RemoveCommand) -> Result<Exit> {
+    let common = match &command {
+        RemoveCommand::Artifacts(a) => &a.shared,
+        RemoveCommand::Packages(p) => &p.shared,
     };
     let older = registry::parse_duration(&common.older_than)
         .map_err(|e| ExitError::usage(format!("--older-than: {e}")))?;
@@ -142,7 +142,7 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         .checked_sub(jiff::SignedDuration::try_from(older)?)
         .map_err(|e| ExitError::usage(format!("--older-than: {e}")))?;
 
-    let chain = ctx.require_chain()?;
+    let chain = cx.require_chain()?;
     let root = chain.current.clone();
     let mut projects = Vec::new();
     if root.kind == Kind::Project {
@@ -156,25 +156,25 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
     }
 
     let n = projects.len();
-    let pb = progress::spinner(ctx, SCAN, &format!("scanning {n} project(s)"));
+    let pb = progress::spinner(cx, SCAN, &format!("scanning {n} project(s)"));
     let mut units = Vec::new();
     for (i, ws) in projects.iter().enumerate() {
         if let (Some(pb), true) = (&pb, n > 1) {
             pb.set_prefix(format!("[{}/{n}] ", i + 1));
         }
-        units.push(select(ctx, ws, &cmd, cutoff, pb.as_ref())?);
+        units.push(select(cx, ws, &command, cutoff, pb.as_ref())?);
     }
     if let Some(pb) = pb {
         pb.finish_and_clear();
     }
     let total: usize = units.iter().map(|u| u.count_size().0).sum();
     let bytes: u64 = units.iter().map(|u| u.count_size().1).sum();
-    let what = match cmd {
-        RemoveCmd::Artifacts(_) => "job artifact(s)",
-        RemoveCmd::Packages(_) => "package version(s)",
+    let what = match command {
+        RemoveCommand::Artifacts(_) => "job artifact(s)",
+        RemoveCommand::Packages(_) => "package version(s)",
     };
-    if !ctx.out.json {
-        ctx.out.text(&render_preview(
+    if !cx.out.json {
+        cx.out.text(&render_preview(
             &units,
             &common.older_than,
             cutoff,
@@ -184,13 +184,13 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         ))?;
     }
     if total == 0 || common.dry_run {
-        if ctx.out.json {
-            print_json(ctx, &units, &[])?;
+        if cx.out.json {
+            print_json(cx, &units, &[])?;
         }
         return Ok(exit_for(&units, &[]));
     }
     if !common.yes {
-        if ui::interactive(ctx.global.no_input) {
+        if ui::interactive(cx.global.no_input) {
             if !ui::confirm(
                 &format!("Permanently delete {total} {what} ({})?", human_size(bytes)),
                 false,
@@ -198,8 +198,8 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
                 return Err(ExitError::new(Exit::Error, "aborted; nothing was deleted").into());
             }
         } else {
-            if ctx.out.json {
-                print_json(ctx, &units, &[])?;
+            if cx.out.json {
+                print_json(cx, &units, &[])?;
             }
             return Err(ExitError::new(
                 Exit::ConfirmationRequired,
@@ -209,7 +209,7 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         }
     }
 
-    let pb = progress::bar(ctx, total as u64, DELETE, "deleting");
+    let pb = progress::bar(cx, total as u64, DELETE, "deleting");
     let on_item = || {
         if let Some(pb) = &pb {
             pb.inc(1);
@@ -220,19 +220,19 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
         if let Some(pb) = &pb {
             pb.set_message(format!("{}: deleting {what}", u.label));
         }
-        let store = u.ws.store()?;
-        let d = match &u.sel {
-            Sel::Artifacts(s) => ctx.block_on(remove::delete_artifacts(
+        let store = u.workspace.store()?;
+        let d = match &u.selection {
+            Selection::Artifacts(s) => cx.block_on(remove::delete_artifacts(
                 &u.client,
                 &store,
-                u.pid,
+                u.project_id,
                 &s.candidates,
                 &on_item,
             )),
-            Sel::Packages(s) => ctx.block_on(remove::delete_packages(
+            Selection::Packages(s) => cx.block_on(remove::delete_packages(
                 &u.client,
                 &store,
-                u.pid,
+                u.project_id,
                 &s.candidates,
                 &on_item,
             )),
@@ -242,8 +242,8 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
     if let Some(pb) = &pb {
         pb.finish_and_clear();
     }
-    if ctx.out.json {
-        print_json(ctx, &units, &results)?;
+    if cx.out.json {
+        print_json(cx, &units, &results)?;
     } else {
         let mut lines = Vec::new();
         for (u, d) in units.iter().zip(&results) {
@@ -266,28 +266,28 @@ pub fn run(ctx: &Ctx, cmd: RemoveCmd) -> Result<Exit> {
                 lines.push(format!("  FAILED {id}: {why}"));
             }
         }
-        ctx.out.text(&lines.join("\n"))?;
+        cx.out.text(&lines.join("\n"))?;
     }
     Ok(exit_for(&units, &results))
 }
 
 fn fetch_all(
-    ctx: &Ctx,
+    cx: &CommandContext,
     client: &Client,
-    req: Request,
-    pb: Option<&ProgressBar>,
+    request: Request,
+    bar: Option<&ProgressBar>,
     label: &str,
     what: &str,
 ) -> crate::api::Result<Vec<Value>> {
-    if let Some(pb) = pb {
+    if let Some(pb) = bar {
         pb.set_message(format!("{label}: listing {what}"));
     }
-    ctx.block_on(async {
-        let mut pager = client.pager(req);
+    cx.block_on(async {
+        let mut pager = client.pager(request);
         let mut out = Vec::new();
         while let Some(page) = pager.next_page().await? {
             out.extend(page);
-            if let Some(pb) = pb {
+            if let Some(pb) = bar {
                 pb.set_message(format!(
                     "{label}: listing {what}, {} so far (page {})",
                     out.len(),
@@ -300,25 +300,27 @@ fn fetch_all(
 }
 
 fn select(
-    ctx: &Ctx,
-    ws: &Workspace,
-    cmd: &RemoveCmd,
+    cx: &CommandContext,
+    workspace: &Workspace,
+    command: &RemoveCommand,
     cutoff: jiff::Timestamp,
-    pb: Option<&ProgressBar>,
+    bar: Option<&ProgressBar>,
 ) -> Result<Unit> {
     let chain =
-        workspace::discover(&ws.root)?.ok_or_else(|| ExitError::usage("not a workspace"))?;
-    let store = ws.store()?;
+        workspace::discover(&workspace.root)?.ok_or_else(|| ExitError::usage("not a workspace"))?;
+    let store = workspace.store()?;
     let label = store
-        .meta_get("project_path")?
-        .unwrap_or_else(|| ws.root.display().to_string());
-    if let Some(pb) = pb {
+        .meta("project_path")?
+        .unwrap_or_else(|| workspace.root.display().to_string());
+    if let Some(pb) = bar {
         pb.set_message(format!("{label}: connecting"));
     }
     let pid: u64 = store
-        .meta_get("project_id")?
+        .meta("project_id")?
         .and_then(|p| p.parse().ok())
-        .ok_or_else(|| ExitError::usage(format!("{} has no project id", ws.root.display())))?;
+        .ok_or_else(|| {
+            ExitError::usage(format!("{} has no project id", workspace.root.display()))
+        })?;
     let cfg = Config::load(Some(&chain))?;
     let target = chain
         .iter()
@@ -333,18 +335,18 @@ fn select(
         })?;
     let client = session::client(&cfg, &target, cred.token)?;
     let mut sizes = SizeSource::default();
-    let sel = match cmd {
-        RemoveCmd::Artifacts(a) => {
-            let jobs = fetch_all(ctx, &client, w::project_jobs(pid), pb, &label, "jobs")?;
-            let opts = ArtifactOpts {
+    let sel = match command {
+        RemoveCommand::Artifacts(a) => {
+            let jobs = fetch_all(cx, &client, w::project_jobs(pid), bar, &label, "jobs")?;
+            let opts = ArtifactOptions {
                 cutoff,
                 keep_latest_per_ref: !a.no_keep_latest_per_ref,
                 ref_glob: a.git_ref.clone(),
                 job_glob: a.job.clone(),
             };
-            Sel::Artifacts(remove::select_artifacts(&jobs, &opts).map_err(ExitError::usage)?)
+            Selection::Artifacts(remove::select_artifacts(&jobs, &opts).map_err(ExitError::usage)?)
         }
-        RemoveCmd::Packages(p) => {
+        RemoveCommand::Packages(p) => {
             let ty = p.package_type.as_deref();
             let mut listings = vec![(None, "packages".to_string())];
             if p.all {
@@ -355,7 +357,7 @@ fn select(
             let mut lists = Vec::new();
             for (status, what) in listings {
                 let req = w::packages(pid, ty, status, p.all);
-                match fetch_all(ctx, &client, req, pb, &label, &what) {
+                match fetch_all(cx, &client, req, bar, &label, &what) {
                     Ok(v) => lists.push(v),
                     // A disabled or forbidden package registry means nothing to delete (ADR-0021).
                     Err(e)
@@ -368,7 +370,7 @@ fn select(
                 }
             }
             let pkgs = remove::merge_by_id(lists);
-            let opts = PackageOpts {
+            let opts = PackageOptions {
                 cutoff,
                 keep_latest: p.keep_latest,
                 name_glob: p.name.clone(),
@@ -379,48 +381,48 @@ fn select(
             let sized = AtomicUsize::new(0);
             let on_item = || {
                 let done = sized.fetch_add(1, Ordering::Relaxed) + 1;
-                if let Some(pb) = pb {
+                if let Some(pb) = bar {
                     pb.set_message(format!("{label}: sizing packages {done}/{n}"));
                 }
             };
-            if let Some(pb) = pb {
+            if let Some(pb) = bar {
                 pb.set_message(format!("{label}: sizing packages 0/{n}"));
             }
             let known = remove::local_package_sizes(&store)?;
-            sizes = ctx.block_on(remove::package_sizes(
+            sizes = cx.block_on(remove::package_sizes(
                 &client, pid, &mut s, &known, &on_item,
             ));
-            Sel::Packages(s)
+            Selection::Packages(s)
         }
     };
     Ok(Unit {
         label,
-        ws: ws.clone(),
+        workspace: workspace.clone(),
         client,
-        pid,
-        sel,
+        project_id: pid,
+        selection: sel,
         sizes,
     })
 }
 
-fn print_json(ctx: &Ctx, units: &[Unit], results: &[Deleted]) -> Result<()> {
-    let out: Vec<UnitOut> = units
+fn print_json(cx: &CommandContext, units: &[Unit], results: &[Deleted]) -> Result<()> {
+    let out: Vec<UnitOutput> = units
         .iter()
         .enumerate()
-        .map(|(i, u)| UnitOut {
+        .map(|(i, u)| UnitOutput {
             project: &u.label,
-            artifacts: match &u.sel {
-                Sel::Artifacts(s) => Some(s),
+            artifacts: match &u.selection {
+                Selection::Artifacts(s) => Some(s),
                 _ => None,
             },
-            packages: match &u.sel {
-                Sel::Packages(s) => Some(s),
+            packages: match &u.selection {
+                Selection::Packages(s) => Some(s),
                 _ => None,
             },
             result: results.get(i),
         })
         .collect();
-    ctx.out.json(&out)?;
+    cx.out.json(&out)?;
     Ok(())
 }
 
@@ -441,9 +443,9 @@ fn issue_lines(out: &mut Vec<String>, heading: &str, issues: &[remove::PackageIs
 }
 
 fn exit_for(units: &[Unit], results: &[Deleted]) -> Exit {
-    let size_errors = units.iter().any(|u| match &u.sel {
-        Sel::Packages(s) => !s.size_unknown.is_empty(),
-        Sel::Artifacts(_) => false,
+    let size_errors = units.iter().any(|u| match &u.selection {
+        Selection::Packages(s) => !s.size_unknown.is_empty(),
+        Selection::Artifacts(_) => false,
     });
     if size_errors || results.iter().any(|d| !d.failed.is_empty()) {
         Exit::Partial
@@ -482,8 +484,8 @@ fn render_preview(
     )];
     for u in units {
         let (n, size) = u.count_size();
-        match &u.sel {
-            Sel::Artifacts(s) => {
+        match &u.selection {
+            Selection::Artifacts(s) => {
                 if n == 0 && s.kept_latest == 0 {
                     continue;
                 }
@@ -524,7 +526,7 @@ fn render_preview(
                     ));
                 }
             }
-            Sel::Packages(s) => {
+            Selection::Packages(s) => {
                 if n == 0 && s.kept_latest == 0 && !s.has_notes() {
                     continue;
                 }

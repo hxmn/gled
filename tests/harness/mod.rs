@@ -123,13 +123,13 @@ pub fn fixture_workspace(dir: &std::path::Path, base_url: &str) -> gled::workspa
     let target = gled::session::Target::from_url(base_url).unwrap();
     target.save_to(&ws).unwrap();
     let store = ws.store().unwrap();
-    store.meta_set("project_id", "1").unwrap();
-    store.meta_set("project_path", "gled-e2e/web").unwrap();
+    store.set_meta("project_id", "1").unwrap();
+    store.set_meta("project_path", "gled-e2e/web").unwrap();
     store
-        .cred_set(&target.host, target.display_url(), "db", Some("glpat-good"))
+        .set_credentials(&target.host, target.display_url(), "db", Some("glpat-good"))
         .unwrap();
     store
-        .cred_set_verification(
+        .set_verification(
             &target.host,
             1,
             "root",

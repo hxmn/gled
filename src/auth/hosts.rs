@@ -61,7 +61,7 @@ pub fn remove(path: &Path, host: &str) -> Result<bool, AuthError> {
     Ok(removed)
 }
 
-fn save(path: &Path, doc: &DocumentMut) -> Result<(), AuthError> {
+fn save(path: &Path, document: &DocumentMut) -> Result<(), AuthError> {
     let io_err = |e| AuthError::Io(path.to_path_buf(), e);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| AuthError::Io(dir.to_path_buf(), e))?;
@@ -79,7 +79,7 @@ fn save(path: &Path, doc: &DocumentMut) -> Result<(), AuthError> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(io_err)?;
     }
-    f.write_all(doc.to_string().as_bytes()).map_err(io_err)
+    f.write_all(document.to_string().as_bytes()).map_err(io_err)
 }
 
 #[cfg(test)]
@@ -87,7 +87,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip() {
+    fn saved_tokens_are_read_back() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hosts.toml");
         assert!(get(&path, "gl.example.com").unwrap().is_none());

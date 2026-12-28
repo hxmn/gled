@@ -1,34 +1,37 @@
 //! `gled pull` against a mock serving real captured GitLab responses (PLAN-0006).
 
-mod common;
+mod harness;
 
 use gled::store::Store;
 use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
     server: MockServer,
 }
 
-impl T {
+impl Harness {
     async fn new() -> Self {
         let server = MockServer::start().await;
-        common::mount_fixtures(&server).await;
+        harness::mount_fixtures(&server).await;
         let tmp = tempfile::tempdir().unwrap();
-        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
-        Self { tmp, server }
+        harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        Self {
+            tempdir: tmp,
+            server,
+        }
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
         c.arg("-C")
-            .arg(self.tmp.path().join("web"))
+            .arg(self.tempdir.path().join("web"))
             .arg("--no-input");
         c
     }
     fn store(&self) -> Store {
-        Store::open(&self.tmp.path().join("web/.gled/gled.db")).unwrap()
+        Store::open(&self.tempdir.path().join("web/.gled/gled.db")).unwrap()
     }
     fn pull_json(&self, extra: &[&str]) -> (Option<i32>, Value) {
         let out = self
@@ -41,29 +44,29 @@ impl T {
             .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
         (out.status.code(), v)
     }
-    async fn count_requests(&self, p: &str) -> usize {
+    async fn count_requests(&self, path: &str) -> usize {
         self.server
             .received_requests()
             .await
             .unwrap()
             .iter()
-            .filter(|r| r.url.path() == p)
+            .filter(|r| r.url.path() == path)
             .count()
     }
 }
 
 fn len(name: &str) -> i64 {
-    common::fixture(name).as_array().unwrap().len() as i64
+    harness::fixture(name).as_array().unwrap().len() as i64
 }
 
 fn notes_in(prefix: &str) -> i64 {
-    std::fs::read_dir(common::fixtures_dir())
+    std::fs::read_dir(harness::fixtures_dir())
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n.starts_with(prefix) && n.ends_with("_discussions.json"))
         .map(|n| {
-            common::fixture(&n)
+            harness::fixture(&n)
                 .as_array()
                 .unwrap()
                 .iter()
@@ -84,7 +87,7 @@ fn group<'a>(report: &'a Value, name: &str) -> &'a Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_pull_stores_everything() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     let (code, report) = t.pull_json(&[]);
     assert_eq!(code, Some(0), "{report:#}");
     let s = t.store();
@@ -115,7 +118,7 @@ async fn full_pull_stores_everything() {
     assert!(s.count("mr_labels").unwrap() >= 3);
 
     let (n, with_value, raw_has_secret): (i64, i64, bool) = s
-        .conn()
+        .connection()
         .query_row(
             "SELECT COUNT(*), COUNT(value), MAX(instr(raw, 's3cr3t') > 0) FROM ci_variables",
             [],
@@ -125,7 +128,7 @@ async fn full_pull_stores_everything() {
     assert_eq!((n, with_value, raw_has_secret), (2, 0, false));
 
     let drafts: i64 = s
-        .conn()
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM merge_requests WHERE draft = 1",
             [],
@@ -134,14 +137,19 @@ async fn full_pull_stores_everything() {
         .unwrap();
     assert_eq!(drafts, 1);
     let system: i64 = s
-        .conn()
+        .connection()
         .query_row("SELECT COUNT(*) FROM notes WHERE system = 1", [], |r| {
             r.get(0)
         })
         .unwrap();
     assert!(system > 0);
 
-    assert!(t.tmp.path().join("web/.gled/logs/last-pull.json").is_file());
+    assert!(
+        t.tempdir
+            .path()
+            .join("web/.gled/logs/last-pull.json")
+            .is_file()
+    );
     assert!(
         group(&report, "mrs")["detail"]
             .as_str()
@@ -152,7 +160,7 @@ async fn full_pull_stores_everything() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn second_pull_is_incremental() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     assert_eq!(t.pull_json(&[]).0, Some(0));
     let wm = t.store().watermark("merge_requests").unwrap().unwrap();
     assert_eq!(
@@ -191,7 +199,7 @@ async fn second_pull_is_incremental() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_limits_groups() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     let (code, report) = t.pull_json(&["--only", "labels,wiki"]);
     assert_eq!(code, Some(0));
     let names: Vec<_> = report["groups"]
@@ -212,7 +220,7 @@ async fn only_limits_groups() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failing_group_is_partial_and_keeps_watermark() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/repository/branches"))
         .respond_with(
@@ -255,8 +263,8 @@ async fn failing_group_is_partial_and_keeps_watermark() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn opt_in_variable_values_and_package_downloads() {
-    let t = T::new().await;
+async fn variable_values_and_package_files_are_opt_in() {
+    let t = Harness::new().await;
     for (version, body) in [
         ("1.0.0", "tool-binary-contents"),
         ("1.1.0", "tool-binary-contents-v2"),
@@ -285,12 +293,12 @@ async fn opt_in_variable_values_and_package_downloads() {
     );
     let s = t.store();
     let values: i64 = s
-        .conn()
+        .connection()
         .query_row("SELECT COUNT(value) FROM ci_variables", [], |r| r.get(0))
         .unwrap();
     assert_eq!(values, 2);
     assert_eq!(s.count("blobs").unwrap(), 2);
-    let blobs = t.tmp.path().join("web/.gled/blobs/packages");
+    let blobs = t.tempdir.path().join("web/.gled/blobs/packages");
     let mut found: Vec<String> = walk(&blobs)
         .into_iter()
         .map(|p| std::fs::read_to_string(p).unwrap())
@@ -326,9 +334,9 @@ async fn pull_reports_progress_events() {
     use gled::sync::{self, Step};
 
     let server = MockServer::start().await;
-    common::mount_fixtures(&server).await;
+    harness::mount_fixtures(&server).await;
     let tmp = tempfile::tempdir().unwrap();
-    let ws = common::fixture_workspace(&tmp.path().join("web"), &server.uri());
+    let ws = harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
     let client = gled::api::Client::new(gled::api::ClientOptions::new(
         server.uri(),
         gled::secret::Secret::new("glpat-good"),

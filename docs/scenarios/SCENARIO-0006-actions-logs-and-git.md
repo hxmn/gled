@@ -1,6 +1,6 @@
 # SCENARIO-0006: MR, issue and CI actions, job logs and checkout
 
-- Test: `actions_logs_and_git` in `tests/e2e.rs`
+- Test: `actions_logs_and_checkout_work` in `tests/e2e.rs`
 
 ## Given
 

@@ -5,7 +5,7 @@ use std::io::Read;
 use anyhow::Result;
 use clap::{Args, ValueEnum};
 
-use super::Ctx;
+use super::CommandContext;
 use crate::exit::{Exit, ExitError};
 use crate::report::{self, Table, schema};
 use crate::store::Store;
@@ -32,11 +32,11 @@ pub struct SqlArgs {
 
 /// Project workspaces to run against: the current one, or every child of a root (then
 /// `true`: results get a `project` column).
-pub fn targets(ctx: &Ctx) -> Result<(Vec<(String, Workspace)>, bool)> {
-    let chain = ctx.require_chain()?;
+pub fn targets(cx: &CommandContext) -> Result<(Vec<(String, Workspace)>, bool)> {
+    let chain = cx.require_chain()?;
     let ws = chain.current;
     if ws.kind == Kind::Project {
-        let label = ws.store()?.meta_get("project_path")?.unwrap_or_default();
+        let label = ws.store()?.meta("project_path")?.unwrap_or_default();
         return Ok((vec![(label, ws)], false));
     }
     let mut out = Vec::new();
@@ -53,18 +53,18 @@ pub fn targets(ctx: &Ctx) -> Result<(Vec<(String, Workspace)>, bool)> {
     Ok((out, true))
 }
 
-pub fn print(ctx: &Ctx, format: Format, tables: &[Table]) -> Result<()> {
-    let format = if ctx.out.json { Format::Json } else { format };
+pub fn print(cx: &CommandContext, format: Format, tables: &[Table]) -> Result<()> {
+    let format = if cx.out.json { Format::Json } else { format };
     match format {
-        Format::Table => ctx.out.text(&report::render_text(tables))?,
-        Format::Csv => ctx.out.text(&report::render_csv(tables))?,
-        Format::Json => ctx.out.json(&report::render_json(tables))?,
+        Format::Table => cx.out.text(&report::render_text(tables))?,
+        Format::Csv => cx.out.text(&report::render_csv(tables))?,
+        Format::Json => cx.out.json(&report::render_json(tables))?,
     }
     Ok(())
 }
 
-pub fn run(ctx: &Ctx, args: SqlArgs) -> Result<Exit> {
-    let (targets, multi) = targets(ctx)?;
+pub fn run(cx: &CommandContext, args: SqlArgs) -> Result<Exit> {
+    let (targets, multi) = targets(cx)?;
     if args.schema {
         let store = Store::open_read_only(&targets[0].1.db_path())?;
         let mut t = Table::new("", &["view", "column", "type", "description"]);
@@ -78,7 +78,7 @@ pub fn run(ctx: &Ctx, args: SqlArgs) -> Result<Exit> {
                 ]);
             }
         }
-        print(ctx, args.format, &[t])?;
+        print(cx, args.format, &[t])?;
         return Ok(Exit::Ok);
     }
     let sql = match args.query.as_deref() {
@@ -103,6 +103,6 @@ pub fn run(ctx: &Ctx, args: SqlArgs) -> Result<Exit> {
             combined = t;
         }
     }
-    print(ctx, args.format, &[combined])?;
+    print(cx, args.format, &[combined])?;
     Ok(Exit::Ok)
 }

@@ -44,8 +44,8 @@ const LABELS_HEADER: &str = "# Labels of this workspace. Edit entries, add new o
 const MILESTONES_HEADER: &str = "# Milestones of this workspace. Edit entries, add new ones (without `id`) or remove\n\
 # entries, then run `gled push`. `id` is read-only; state is active or closed.\n";
 
-fn opt(s: &Option<String>) -> String {
-    yaml::opt_scalar(s.as_deref())
+fn optional(text: &Option<String>) -> String {
+    yaml::optional_scalar(text.as_deref())
 }
 
 pub fn render_labels(entries: &[LabelEntry]) -> String {
@@ -62,8 +62,8 @@ pub fn render_labels(entries: &[LabelEntry]) -> String {
         } else {
             out.push_str(&format!("- name: {}\n", yaml::scalar(&e.name, false)));
         }
-        out.push_str(&format!("  color: {}\n", opt(&e.color)));
-        out.push_str(&format!("  description: {}\n", opt(&e.description)));
+        out.push_str(&format!("  color: {}\n", optional(&e.color)));
+        out.push_str(&format!("  description: {}\n", optional(&e.description)));
         out.push_str(&format!(
             "  priority: {}\n",
             e.priority.map_or("null".into(), |p| p.to_string())
@@ -86,10 +86,10 @@ pub fn render_milestones(entries: &[MilestoneEntry]) -> String {
         } else {
             out.push_str(&format!("- title: {}\n", yaml::scalar(&e.title, false)));
         }
-        out.push_str(&format!("  description: {}\n", opt(&e.description)));
-        out.push_str(&format!("  state: {}\n", opt(&e.state)));
-        out.push_str(&format!("  start_date: {}\n", opt(&e.start_date)));
-        out.push_str(&format!("  due_date: {}\n", opt(&e.due_date)));
+        out.push_str(&format!("  description: {}\n", optional(&e.description)));
+        out.push_str(&format!("  state: {}\n", optional(&e.state)));
+        out.push_str(&format!("  start_date: {}\n", optional(&e.start_date)));
+        out.push_str(&format!("  due_date: {}\n", optional(&e.due_date)));
     }
     out
 }
@@ -116,35 +116,35 @@ pub fn parse_milestones(text: &str) -> Result<Vec<MilestoneEntry>, ParseError> {
     parse_list(text)
 }
 
-fn s(v: &Value, k: &str) -> Option<String> {
-    v.get(k).and_then(Value::as_str).map(str::to_string)
+fn text_at(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 /// A label entry from a GitLab label object.
-pub fn label_from_json(v: &Value) -> LabelEntry {
+pub fn label_from_json(value: &Value) -> LabelEntry {
     LabelEntry {
-        id: v.get("id").and_then(Value::as_i64),
-        name: s(v, "name").unwrap_or_default(),
-        color: s(v, "color"),
-        description: s(v, "description").filter(|d| !d.is_empty()),
-        priority: v.get("priority").and_then(Value::as_i64),
+        id: value.get("id").and_then(Value::as_i64),
+        name: text_at(value, "name").unwrap_or_default(),
+        color: text_at(value, "color"),
+        description: text_at(value, "description").filter(|d| !d.is_empty()),
+        priority: value.get("priority").and_then(Value::as_i64),
     }
 }
 
 /// A milestone entry from a GitLab milestone object.
-pub fn milestone_from_json(v: &Value) -> MilestoneEntry {
+pub fn milestone_from_json(value: &Value) -> MilestoneEntry {
     MilestoneEntry {
-        id: v.get("id").and_then(Value::as_i64),
-        title: s(v, "title").unwrap_or_default(),
-        description: s(v, "description").filter(|d| !d.is_empty()),
-        state: s(v, "state"),
-        start_date: s(v, "start_date"),
-        due_date: s(v, "due_date"),
+        id: value.get("id").and_then(Value::as_i64),
+        title: text_at(value, "title").unwrap_or_default(),
+        description: text_at(value, "description").filter(|d| !d.is_empty()),
+        state: text_at(value, "state"),
+        start_date: text_at(value, "start_date"),
+        due_date: text_at(value, "due_date"),
     }
 }
 
 fn raws(store: &Store, sql: &str) -> Result<Vec<Value>> {
-    let mut stmt = store.conn().prepare(sql)?;
+    let mut stmt = store.connection().prepare(sql)?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
     let mut out = Vec::new();
     for raw in rows {
@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn milestones_round_trip() {
+    fn milestones_survive_a_round_trip() {
         let entries = vec![MilestoneEntry {
             id: Some(4),
             title: "v1.0".into(),

@@ -1,6 +1,6 @@
 # SCENARIO-0009: Local and remote listings agree
 
-- Test: `list_local_matches_remote` in `tests/e2e.rs`
+- Test: `local_and_remote_listings_match` in `tests/e2e.rs`
 
 ## Given
 

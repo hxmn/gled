@@ -29,8 +29,8 @@ pub enum SyncError {
 }
 
 impl From<tokio::task::JoinError> for SyncError {
-    fn from(e: tokio::task::JoinError) -> Self {
-        SyncError::Other(format!("internal task failed: {e}"))
+    fn from(error: tokio::task::JoinError) -> Self {
+        SyncError::Other(format!("internal task failed: {error}"))
     }
 }
 
@@ -61,13 +61,13 @@ impl Db {
     }
 
     /// Run `f` inside a transaction.
-    pub async fn tx<T, F>(&self, f: F) -> Result<T>
+    pub async fn transact<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
     {
         self.run(move |s| {
-            let tx = s.conn().unchecked_transaction()?;
+            let tx = s.connection().unchecked_transaction()?;
             let out = f(&tx)?;
             tx.commit()?;
             Ok(out)
@@ -117,7 +117,7 @@ pub struct Options {
 
 impl Options {
     pub fn from_config(
-        cfg: &Config,
+        config: &Config,
         version: GitlabVersion,
         full: bool,
         only: Option<BTreeSet<String>>,
@@ -125,21 +125,21 @@ impl Options {
         Self {
             full,
             only,
-            fetch_approvals: cfg.bool("fetch.approvals"),
-            resource_events: cfg.bool("fetch.resource_events"),
-            ci_since: match cfg.str("fetch.pipelines.since") {
+            fetch_approvals: config.bool("fetch.approvals"),
+            resource_events: config.bool("fetch.resource_events"),
+            ci_since: match config.str("fetch.pipelines.since") {
                 Some("all") => None,
-                _ => cfg.duration("fetch.pipelines.since"),
+                _ => config.duration("fetch.pipelines.since"),
             },
-            keep_variable_values: cfg.bool("fetch.ci_variable_values"),
-            artifacts: cfg.bool("fetch.artifacts"),
-            packages: cfg.bool("fetch.packages"),
-            max_blob: cfg.size("fetch.max_blob_size").unwrap_or(100 << 20),
-            reconcile_every: cfg
+            keep_variable_values: config.bool("fetch.ci_variable_values"),
+            artifacts: config.bool("fetch.artifacts"),
+            packages: config.bool("fetch.packages"),
+            max_blob: config.size("fetch.max_blob_size").unwrap_or(100 << 20),
+            reconcile_every: config
                 .duration("sync.reconcile_every")
                 .unwrap_or(Duration::from_secs(7 * 86400)),
-            users_all: cfg.str("fetch.users") == Some("all"),
-            render_system_notes: cfg.bool("render.system_notes"),
+            users_all: config.str("fetch.users") == Some("all"),
+            render_system_notes: config.bool("render.system_notes"),
             version,
         }
     }
@@ -150,9 +150,9 @@ impl Options {
 }
 
 /// Parse `--only a,b` (validating names).
-pub fn parse_only(s: &str) -> Result<BTreeSet<String>, String> {
+pub fn parse_only(text: &str) -> Result<BTreeSet<String>, String> {
     let mut out = BTreeSet::new();
-    for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+    for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         if !GROUPS.contains(&part) {
             return Err(format!(
                 "unknown group {part:?}; known: {}",
@@ -190,8 +190,8 @@ impl GroupReport {
             error: None,
         }
     }
-    fn detail(mut self, d: impl Into<String>) -> Self {
-        self.detail = Some(d.into());
+    fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
     fn skipped(group: &'static str, why: impl Into<String>) -> Self {
@@ -203,13 +203,13 @@ impl GroupReport {
             error: None,
         }
     }
-    fn failed(group: &'static str, err: &SyncError) -> Self {
+    fn failed(group: &'static str, error: &SyncError) -> Self {
         Self {
             group,
             items: 0,
             detail: None,
             skipped: None,
-            error: Some(err.to_string()),
+            error: Some(error.to_string()),
         }
     }
 }
@@ -266,17 +266,17 @@ pub fn no_progress() -> Progress {
 }
 
 /// Shared state of one project pull.
-pub(crate) struct Ctx {
+pub(crate) struct PullContext {
     pub client: Client,
     pub db: Db,
-    pub pid: u64,
-    pub opts: Options,
+    pub project_id: u64,
+    pub options: Options,
     pub root: PathBuf,
     pub label: String,
     pub progress: Progress,
 }
 
-impl Ctx {
+impl PullContext {
     fn step(&self, step: Step<'_>) {
         (self.progress)(&self.label, step);
     }
@@ -285,15 +285,15 @@ impl Ctx {
 /// Pull one project workspace.
 pub async fn pull_project(
     client: &Client,
-    ws: &Workspace,
-    opts: &Options,
+    workspace: &Workspace,
+    options: &Options,
     progress: Progress,
 ) -> ProjectReport {
     let started = Instant::now();
     let requests_before = client.request_count();
     let mut report = ProjectReport {
         project: String::new(),
-        dir: ws.root.clone(),
+        dir: workspace.root.clone(),
         groups: Vec::new(),
         requests: 0,
         seconds: 0.0,
@@ -301,45 +301,47 @@ pub async fn pull_project(
         files: None,
     };
     let setup = (|| -> Result<(Store, u64, String)> {
-        let store = ws.store().map_err(|e| SyncError::Other(e.to_string()))?;
+        let store = workspace
+            .store()
+            .map_err(|e| SyncError::Other(e.to_string()))?;
         let pid = store
-            .meta_get("project_id")?
+            .meta("project_id")?
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| {
                 SyncError::Other("workspace has no project_id; re-run `gled init`".into())
             })?;
-        let path = store.meta_get("project_path")?.unwrap_or_default();
+        let path = store.meta("project_path")?.unwrap_or_default();
         Ok((store, pid, path))
     })();
     let (store, pid, path) = match setup {
         Ok(x) => x,
         Err(e) => {
             report.error = Some(e.to_string());
-            progress(&ws.root.display().to_string(), Step::ProjectDone);
+            progress(&workspace.root.display().to_string(), Step::ProjectDone);
             return report;
         }
     };
     report.project = path.clone();
-    let ctx = Arc::new(Ctx {
+    let cx = Arc::new(PullContext {
         client: client.clone(),
         db: Db::new(store),
-        pid,
-        opts: opts.clone(),
-        root: ws.root.clone(),
+        project_id: pid,
+        options: options.clone(),
+        root: workspace.root.clone(),
         label: path,
         progress,
     });
-    report.groups = groups::run_all(ctx.clone()).await;
-    ctx.step(Step::Start("files"));
-    let (files_group, files) = materialize(&ctx.db, &ws.root, ws.kind, opts).await;
-    ctx.step(Step::Done("files"));
+    report.groups = groups::run_all(cx.clone()).await;
+    cx.step(Step::Start("files"));
+    let (files_group, files) = materialize(&cx.db, &workspace.root, workspace.kind, options).await;
+    cx.step(Step::Done("files"));
     report.groups.push(files_group);
     report.files = files;
     report.requests = client.request_count() - requests_before;
     report.seconds = started.elapsed().as_secs_f64();
-    ctx.step(Step::ProjectDone);
+    cx.step(Step::ProjectDone);
     let summary = serde_json::to_string_pretty(&report).unwrap_or_default();
-    let logs = ws.logs_dir();
+    let logs = workspace.logs_dir();
     if std::fs::create_dir_all(&logs).is_ok() {
         let _ = std::fs::write(logs.join("last-pull.json"), summary);
     }
@@ -351,11 +353,11 @@ pub(crate) async fn materialize(
     db: &Db,
     root: &std::path::Path,
     kind: crate::workspace::Kind,
-    opts: &Options,
+    options: &Options,
 ) -> (GroupReport, Option<crate::files::FilesReport>) {
     let root = root.to_path_buf();
     let build = crate::doc::build::BuildOptions {
-        system_notes: opts.render_system_notes,
+        system_notes: options.render_system_notes,
     };
     let res = db
         .run(move |s| {
@@ -403,17 +405,17 @@ pub(crate) async fn materialize(
 }
 
 /// `ts - minutes`, as RFC 3339 (GitLab timestamps such as `2026-10-21T21:04:24.608Z`).
-pub fn minus_minutes(ts: &str, minutes: i64) -> Option<String> {
-    let t: jiff::Timestamp = ts.parse().ok()?;
+pub fn minus_minutes(timestamp: &str, minutes: i64) -> Option<String> {
+    let t: jiff::Timestamp = timestamp.parse().ok()?;
     let t = t
         .checked_sub(jiff::SignedDuration::from_mins(minutes))
         .ok()?;
     Some(t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
-/// The calendar day before `ts` (UTC), as `YYYY-MM-DD` (events `after` is exclusive by day).
-pub fn day_before(ts: &str) -> Option<String> {
-    let t: jiff::Timestamp = ts.parse().ok()?;
+/// The calendar day before `timestamp` (UTC), as `YYYY-MM-DD` (events `after` is exclusive by day).
+pub fn day_before(timestamp: &str) -> Option<String> {
+    let t: jiff::Timestamp = timestamp.parse().ok()?;
     let d = t
         .to_zoned(jiff::tz::TimeZone::UTC)
         .date()
@@ -423,16 +425,16 @@ pub fn day_before(ts: &str) -> Option<String> {
 }
 
 /// `now - d` as RFC 3339.
-pub fn ago(d: Duration) -> Option<String> {
+pub fn ago(duration: Duration) -> Option<String> {
     let t = jiff::Timestamp::now()
-        .checked_sub(jiff::SignedDuration::try_from(d).ok()?)
+        .checked_sub(jiff::SignedDuration::try_from(duration).ok()?)
         .ok()?;
     Some(t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 /// The earlier of two optional RFC 3339 timestamps (a missing one is ignored).
-pub fn earlier(a: Option<String>, b: Option<String>) -> Option<String> {
-    match (a, b) {
+pub fn earlier(left: Option<String>, right: Option<String>) -> Option<String> {
+    match (left, right) {
         (Some(a), Some(b)) => {
             if later(Some(a.clone()), Some(b.clone())).as_deref() == Some(a.as_str()) && a != b {
                 Some(b)
@@ -446,8 +448,8 @@ pub fn earlier(a: Option<String>, b: Option<String>) -> Option<String> {
 }
 
 /// The later of two optional RFC 3339 timestamps.
-pub fn later(a: Option<String>, b: Option<String>) -> Option<String> {
-    match (a, b) {
+pub fn later(left: Option<String>, right: Option<String>) -> Option<String> {
+    match (left, right) {
         (Some(a), Some(b)) => {
             let ta: Option<jiff::Timestamp> = a.parse().ok();
             let tb: Option<jiff::Timestamp> = b.parse().ok();
@@ -479,7 +481,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn time_helpers() {
+    fn watermark_times_are_computed() {
         assert_eq!(
             minus_minutes("2026-10-21T21:04:24.608Z", 5).as_deref(),
             Some("2026-10-21T20:59:24Z")
@@ -506,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn only_parsing() {
+    fn only_accepts_known_groups() {
         assert_eq!(parse_only("mrs, ci").unwrap().len(), 2);
         assert!(parse_only("mrs,bogus").is_err());
         assert!(parse_only(" , ").is_err());

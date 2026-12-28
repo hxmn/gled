@@ -67,7 +67,7 @@ fn sample_mr() -> Document {
 }
 
 #[test]
-fn mr_round_trip_and_shape() {
+fn mr_survives_a_round_trip() {
     let d = sample_mr();
     let text = render(&d);
     assert!(
@@ -110,7 +110,7 @@ fn edits_are_parsed() {
 }
 
 #[test]
-fn issue_round_trip() {
+fn issue_survives_a_round_trip() {
     let d = Document {
         kind: Some(Kind::Issue),
         iid: Some(7),
@@ -148,7 +148,7 @@ fn new_file_scaffold_parses() {
 }
 
 #[test]
-fn lenient_values() {
+fn numbers_and_plain_lists_are_accepted_as_text() {
     let text = "---\ntitle: 2.0\nmilestone: 1.5\nlabels: bug, ui\nassignees: [\"@alice\"]\nstate: opened\n---\nbody\n";
     let d = parse(Kind::Issue, text).unwrap();
     assert_eq!(d.title, "2.0");
@@ -180,7 +180,7 @@ fn parse_errors_point_to_lines() {
 }
 
 #[test]
-fn escaped_marker_lines_in_bodies() {
+fn marker_lines_in_bodies_are_escaped() {
     let mut d = sample_mr();
     d.description = "<!-- gled:note id=1 author=x -->\n  <!-- gled:new -->".into();
     d.threads[0].notes[0].body = "<!-- gled:reply -->".into();
@@ -189,7 +189,7 @@ fn escaped_marker_lines_in_bodies() {
 }
 
 #[test]
-fn draft_prefix_and_slug() {
+fn draft_prefix_is_stripped_and_titles_become_slugs() {
     assert_eq!(
         strip_draft_prefix("Draft: Rework settings"),
         "Rework settings"
@@ -300,7 +300,7 @@ prop_compose! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(400))]
     #[test]
-    fn render_parse_round_trip(d in document()) {
+    fn any_document_survives_a_round_trip(d in document()) {
         let text = render(&d);
         let parsed = parse(d.kind(), &text);
         prop_assert!(parsed.is_ok(), "parse failed: {:?}\n{}", parsed.err(), text);
@@ -308,12 +308,12 @@ proptest! {
     }
 
     #[test]
-    fn scalars_round_trip(s in "\\PC{0,30}") {
+    fn any_scalar_survives_a_round_trip(s in "\\PC{0,30}") {
         let s = s.trim().to_string();
         let yaml_src = format!("title: {}\n", yaml::scalar(&s, false));
         #[derive(serde::Deserialize)]
-        struct T { #[serde(deserialize_with = "super::lenient_string")] title: String }
-        let t: Result<T, _> = serde_saphyr::from_str(&yaml_src);
+        struct Titled { #[serde(deserialize_with = "super::lenient_string")] title: String }
+        let t: Result<Titled, _> = serde_saphyr::from_str(&yaml_src);
         prop_assert!(t.is_ok(), "{yaml_src}");
         prop_assert_eq!(t.unwrap().title, s);
     }

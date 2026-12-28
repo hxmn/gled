@@ -1,13 +1,13 @@
 //! `gled remove artifacts|packages` against a mock GitLab (PLAN-0010).
 
-mod common;
+mod harness;
 
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
     server: MockServer,
 }
 
@@ -29,10 +29,10 @@ fn job(
     })
 }
 
-impl T {
+impl Harness {
     async fn new() -> Self {
         let server = MockServer::start().await;
-        common::mount_fixtures(&server).await;
+        harness::mount_fixtures(&server).await;
         Mock::given(method("GET"))
             .and(path("/api/v4/projects/1/jobs"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
@@ -73,15 +73,18 @@ impl T {
             .mount(&server)
             .await;
         let tmp = tempfile::tempdir().unwrap();
-        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
-        let t = Self { tmp, server };
+        harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        let t = Self {
+            tempdir: tmp,
+            server,
+        };
         assert!(t.gled().arg("pull").output().unwrap().status.success());
         t
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
         c.arg("-C")
-            .arg(self.tmp.path().join("web"))
+            .arg(self.tempdir.path().join("web"))
             .arg("--no-input");
         c
     }
@@ -105,8 +108,8 @@ impl T {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn artifacts_preview_confirm_delete() {
-    let t = T::new().await;
+async fn artifacts_are_previewed_confirmed_and_deleted() {
+    let t = Harness::new().await;
     let (code, v) = t.json(&["remove", "artifacts", "--older-than", "7d", "--dry-run"]);
     assert_eq!(code, Some(0));
     let ids: Vec<i64> = v[0]["artifacts"]["candidates"]
@@ -183,8 +186,8 @@ async fn artifacts_preview_confirm_delete() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn packages_keep_latest_and_delete() {
-    let t = T::new().await;
+async fn latest_packages_are_kept_and_the_rest_deleted() {
+    let t = Harness::new().await;
     let (_, v) = t.json(&["remove", "packages", "--older-than", "1s", "--dry-run"]);
     let c = &v[0]["packages"]["candidates"];
     assert_eq!(c.as_array().unwrap().len(), 1, "{v:#}");
@@ -194,10 +197,10 @@ async fn packages_keep_latest_and_delete() {
     let (code, v) = t.json(&["remove", "packages", "--older-than", "1s", "--yes"]);
     assert_eq!(code, Some(0), "{v:#}");
     assert_eq!(t.deletes().await, ["/api/v4/projects/1/packages/1"]);
-    let store = gled::store::Store::open(&t.tmp.path().join("web/.gled/gled.db")).unwrap();
+    let store = gled::store::Store::open(&t.tempdir.path().join("web/.gled/gled.db")).unwrap();
     assert_eq!(store.count("packages").unwrap(), 1);
     let logged: i64 = store
-        .conn()
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM oplog WHERE command = 'remove'",
             [],
@@ -360,7 +363,7 @@ async fn package_sizes_uses_known_sizes_without_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_preview_uses_sizes_from_last_pull() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     let files_requests = || async {
         t.server
             .received_requests()
@@ -388,7 +391,7 @@ async fn packages_preview_uses_sizes_from_last_pull() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_all_lists_hidden_statuses_and_filters_by_ref() {
     use wiremock::matchers::query_param;
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/packages"))
         .and(query_param("status", "hidden"))
@@ -541,7 +544,7 @@ async fn package_sizes_survives_missing_and_failing_packages() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_all_survives_packages_being_purged() {
     use wiremock::matchers::query_param;
-    let t = T::new().await;
+    let t = Harness::new().await;
     let pkg = |id: i64, version: &str, status: &str| {
         json!({"id": id, "name": "tool", "package_type": "generic", "version": version,
                "status": status, "created_at": "2026-01-01T00:00:00Z"})
@@ -634,16 +637,16 @@ async fn packages_all_survives_packages_being_purged() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn packages_unknown_size_is_a_partial_failure() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/packages/1/package_files"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"message": "bad"})))
         .with_priority(1)
         .mount(&t.server)
         .await;
-    let store = gled::store::Store::open(&t.tmp.path().join("web/.gled/gled.db")).unwrap();
+    let store = gled::store::Store::open(&t.tempdir.path().join("web/.gled/gled.db")).unwrap();
     store
-        .conn()
+        .connection()
         .execute("UPDATE packages SET size = NULL", [])
         .unwrap();
     let out = t

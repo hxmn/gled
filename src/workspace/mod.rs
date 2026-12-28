@@ -38,8 +38,8 @@ impl fmt::Display for Kind {
 
 impl FromStr for Kind {
     type Err = String;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
             "project" => Ok(Kind::Project),
             "group" => Ok(Kind::Group),
             "instance" => Ok(Kind::Instance),
@@ -125,7 +125,7 @@ pub fn open(root: &Path) -> Result<Workspace> {
         });
     }
     let store = Store::open(&db_path(root))?;
-    let kind = store.meta_get("kind")?;
+    let kind = store.meta("kind")?;
     let parsed = kind.as_deref().and_then(|k| k.parse().ok());
     match parsed {
         Some(kind) => Ok(Workspace {
@@ -184,8 +184,8 @@ pub fn create(root: &Path, kind: Kind) -> Result<Workspace> {
     // The database can hold a token, so it is private before SQLite writes to it (ADR-0003).
     create_private_file(&db).map_err(io_err(&db))?;
     let store = Store::open(&db)?;
-    store.meta_set("kind", kind.as_str())?;
-    store.meta_set("created_by", crate::meta::VERSION)?;
+    store.set_meta("kind", kind.as_str())?;
+    store.set_meta("created_by", crate::meta::VERSION)?;
     for suffix in ["-wal", "-shm"] {
         let side = PathBuf::from(format!("{}{suffix}", db.display()));
         if side.exists() {
@@ -234,7 +234,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn create_and_discover_nested() {
+    fn nested_workspaces_are_discovered() {
         let tmp = tempfile::tempdir().unwrap();
         let group = tmp.path().join("acme");
         let project = group.join("backend/api");
@@ -256,14 +256,14 @@ mod tests {
     }
 
     #[test]
-    fn outside_any_workspace() {
+    fn nothing_is_discovered_outside_a_workspace() {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join(".gled")).unwrap();
         assert!(discover(tmp.path()).unwrap().is_none());
     }
 
     #[test]
-    fn refuses_double_create() {
+    fn creating_twice_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         create(tmp.path(), Kind::Project).unwrap();
         assert!(matches!(
@@ -274,7 +274,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn private_permissions_and_gitignore() {
+    fn workspace_is_private_and_ignored_by_git() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let ws = create(tmp.path(), Kind::Project).unwrap();

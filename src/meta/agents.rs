@@ -12,7 +12,7 @@ const TEMPLATE: &str = include_str!("../../templates/AGENTS.md.tmpl");
 pub const START: &str = "<!-- gled:agents:start -->";
 pub const END: &str = "<!-- gled:agents:end -->";
 
-/// What [`write`] did.
+/// What [`write()`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {

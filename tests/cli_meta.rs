@@ -10,7 +10,7 @@ fn gled() -> Command {
 }
 
 #[test]
-fn version_flag() {
+fn version_flag_prints_the_version() {
     gled()
         .arg("--version")
         .assert()
@@ -42,7 +42,7 @@ fn full_changelog_has_title_and_versions() {
 }
 
 #[test]
-fn changelog_json() {
+fn changelog_is_available_as_json() {
     let out = gled().args(["--json", "--changelog"]).output().unwrap();
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -124,7 +124,7 @@ fn dash_c_requires_directory() {
 }
 
 #[test]
-fn completions_bash() {
+fn bash_completions_are_generated() {
     gled()
         .args(["completions", "bash"])
         .assert()

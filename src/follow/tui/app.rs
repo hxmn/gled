@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::labels::{Labels, is_label_key};
 use super::theme::Theme;
-use crate::follow::engine::{ActionReq, Command, LogChunk, Msg, Status};
+use crate::follow::engine::{ActionRequest, Command, LogChunk, Message, Status};
 use crate::follow::joblog::{self, Log};
 use crate::follow::{Filters, FollowEvent, Kind, State, excerpt};
 
@@ -74,11 +74,11 @@ pub enum Popup {
     Confirm {
         title: String,
         body: Vec<String>,
-        action: ActionReq,
+        action: ActionRequest,
         danger: bool,
     },
     Merge {
-        pid: u64,
+        project_id: u64,
         iid: i64,
         title: String,
         target: String,
@@ -87,16 +87,16 @@ pub enum Popup {
         remove_branch: bool,
     },
     Comment {
-        pid: u64,
+        project_id: u64,
         on: Kind,
         iid: i64,
         title: String,
         input: String,
     },
     Run {
-        pid: u64,
+        project_id: u64,
         git_ref: String,
-        vars: String,
+        variables: String,
         field: usize,
     },
     Jobs {
@@ -136,13 +136,13 @@ pub struct Tab {
 }
 
 impl Tab {
-    fn new(e: &FollowEvent) -> Self {
+    fn new(event: &FollowEvent) -> Self {
         Self {
-            job_id: e.job_id.unwrap_or_default(),
-            project_id: e.project_id,
-            name: job_name(e),
-            status: e.action.clone(),
-            url: e.url.clone(),
+            job_id: event.job_id.unwrap_or_default(),
+            project_id: event.project_id,
+            name: job_name(event),
+            status: event.action.clone(),
+            url: event.url.clone(),
             log: Log::default(),
             folded: Vec::new(),
             rows: Vec::new(),
@@ -160,17 +160,17 @@ impl Tab {
         State::from_ci(&self.status)
     }
 
-    pub fn apply(&mut self, c: &LogChunk) {
+    pub fn apply(&mut self, chunk: &LogChunk) {
         self.error = None;
-        self.status = c.status.clone();
-        self.finished = c.finished;
+        self.status = chunk.status.clone();
+        self.finished = chunk.finished;
         let first = !self.loaded;
         self.loaded = true;
-        if c.text.len() == self.bytes && !first {
+        if chunk.text.len() == self.bytes && !first {
             return;
         }
-        self.bytes = c.text.len();
-        let log = joblog::parse(&c.text);
+        self.bytes = chunk.text.len();
+        let log = joblog::parse(&chunk.text);
         let mut folded = log.default_folds(self.state() == State::Failed);
         for (i, f) in self.folded.iter().enumerate().take(folded.len()) {
             folded[i] = *f;
@@ -232,12 +232,12 @@ impl Tab {
         self.refresh();
     }
 
-    fn find(&mut self, q: &str, forward: bool) -> bool {
+    fn find(&mut self, query: &str, forward: bool) -> bool {
         let n = self.log.lines.len();
-        if q.is_empty() || n == 0 {
+        if query.is_empty() || n == 0 {
             return false;
         }
-        let q = q.to_lowercase();
+        let q = query.to_lowercase();
         let cur = self.rows.get(self.cursor).copied().unwrap_or(0);
         for step in 1..=n {
             let i = if forward {
@@ -268,11 +268,12 @@ impl Tab {
 }
 
 /// `build` from `build #31 success · main · 1s`.
-pub fn job_name(e: &FollowEvent) -> String {
-    e.summary
+pub fn job_name(event: &FollowEvent) -> String {
+    event
+        .summary
         .split(" #")
         .next()
-        .unwrap_or(&e.summary)
+        .unwrap_or(&event.summary)
         .to_string()
 }
 
@@ -284,8 +285,8 @@ pub struct App {
     pub mode: Mode,
     pub log_query: String,
     /// Index into the filtered view (0 = newest).
-    pub sel: usize,
-    sel_key: Option<String>,
+    pub selected: usize,
+    selected_key: Option<String>,
     pub offset: usize,
     pub live: bool,
     pub unseen: usize,
@@ -295,7 +296,7 @@ pub struct App {
     pub tabs: Vec<Tab>,
     pub tab: usize,
     pub show_log: bool,
-    pub show_ts: bool,
+    pub show_timestamps: bool,
     pub focus: Focus,
     pub zoom: bool,
     /// Share of the body height for the stream, in percent.
@@ -307,7 +308,7 @@ pub struct App {
     pub failures: usize,
     failed_keys: HashSet<String>,
     pub bell: bool,
-    pub rel_time: bool,
+    pub relative_time: bool,
     pub toast: Option<Toast>,
     pub outbox: Vec<Command>,
     pub effects: Vec<Effect>,
@@ -317,7 +318,7 @@ pub struct App {
     pub log_height: usize,
     /// Fixed clock and zone for tests (`None`: the real clock).
     pub now: Option<jiff::Timestamp>,
-    pub tz: jiff::tz::TimeZone,
+    pub time_zone: jiff::tz::TimeZone,
     /// `d`: show the debug pane.
     pub debug: bool,
     /// Captured diagnostics, oldest first (at most [`MAX_DEBUG_LINES`]).
@@ -333,8 +334,8 @@ impl App {
             filters,
             mode: Mode::Normal,
             log_query: String::new(),
-            sel: 0,
-            sel_key: None,
+            selected: 0,
+            selected_key: None,
             offset: 0,
             live: true,
             unseen: 0,
@@ -344,7 +345,7 @@ impl App {
             tabs: Vec::new(),
             tab: 0,
             show_log: true,
-            show_ts: false,
+            show_timestamps: false,
             focus: Focus::Stream,
             zoom: false,
             split: 55,
@@ -355,7 +356,7 @@ impl App {
             failures: 0,
             failed_keys: HashSet::new(),
             bell,
-            rel_time: false,
+            relative_time: false,
             toast: None,
             outbox: Vec::new(),
             effects: Vec::new(),
@@ -363,7 +364,7 @@ impl App {
             stream_height: 20,
             log_height: 10,
             now: None,
-            tz: jiff::tz::TimeZone::system(),
+            time_zone: jiff::tz::TimeZone::system(),
             debug: false,
             debug_lines: VecDeque::new(),
         }
@@ -389,7 +390,7 @@ impl App {
         let Ok(t) = at.parse::<jiff::Timestamp>() else {
             return String::new();
         };
-        if self.rel_time {
+        if self.relative_time {
             let secs = (self.now() - t).get_seconds().max(0);
             return match secs {
                 0..60 => format!("{secs}s"),
@@ -398,8 +399,8 @@ impl App {
                 _ => format!("{}d", secs / 86400),
             };
         }
-        let z = t.to_zoned(self.tz.clone());
-        if z.date() == self.now().to_zoned(self.tz.clone()).date() {
+        let z = t.to_zoned(self.time_zone.clone());
+        if z.date() == self.now().to_zoned(self.time_zone.clone()).date() {
             z.strftime("%H:%M:%S").to_string()
         } else {
             z.strftime("%b %d %H:%M").to_string()
@@ -416,7 +417,7 @@ impl App {
     }
 
     pub fn selected(&self) -> Option<&FollowEvent> {
-        self.view().get(self.sel).copied()
+        self.view().get(self.selected).copied()
     }
 
     pub fn current_tab(&self) -> Option<&Tab> {
@@ -452,21 +453,21 @@ impl App {
         }
     }
 
-    pub fn on_msg(&mut self, m: Msg) {
-        match m {
-            Msg::Events(evs) if self.paused => self.held.extend(evs),
-            Msg::Events(evs) => self.ingest(evs),
-            Msg::Status(s) => {
+    pub fn on_message(&mut self, received: Message) {
+        match received {
+            Message::Events(evs) if self.paused => self.held.extend(evs),
+            Message::Events(evs) => self.ingest(evs),
+            Message::Status(s) => {
                 self.started = true;
                 self.status = s;
             }
-            Msg::Warning(w) => self.toast(w, false),
-            Msg::Log(c) => {
+            Message::Warning(w) => self.toast(w, false),
+            Message::Log(c) => {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.job_id == c.job_id) {
                     t.apply(&c);
                 }
             }
-            Msg::LogError {
+            Message::LogError {
                 job_id,
                 error,
                 retrying,
@@ -475,13 +476,13 @@ impl App {
                     t.error = Some((error, retrying));
                 }
             }
-            Msg::Action { ok, message } => self.toast(message, ok),
+            Message::Action { ok, message } => self.toast(message, ok),
         }
         self.sync();
     }
 
-    fn ingest(&mut self, evs: Vec<FollowEvent>) {
-        for e in evs {
+    fn ingest(&mut self, events: Vec<FollowEvent>) {
+        for e in events {
             let visible = self.filters.accepts(&e);
             if let Some(p) = self.rows.iter().position(|r| r.key == e.key) {
                 self.rows.remove(p);
@@ -531,17 +532,17 @@ impl App {
     fn sync(&mut self) {
         let view = self.view_keys();
         if self.live || view.is_empty() {
-            self.sel = 0;
+            self.selected = 0;
             return;
         }
-        if let Some(k) = &self.sel_key
+        if let Some(k) = &self.selected_key
             && let Some(i) = view.iter().position(|v| v == k)
         {
-            self.sel = i;
+            self.selected = i;
             return;
         }
-        self.sel = self.sel.min(view.len() - 1);
-        self.sel_key = Some(view[self.sel].clone());
+        self.selected = self.selected.min(view.len() - 1);
+        self.selected_key = Some(view[self.selected].clone());
     }
 
     fn view_keys(&self) -> Vec<String> {
@@ -550,47 +551,47 @@ impl App {
 
     fn go_live(&mut self) {
         self.live = true;
-        self.sel = 0;
+        self.selected = 0;
         self.offset = 0;
         self.unseen = 0;
-        self.sel_key = None;
+        self.selected_key = None;
     }
 
-    fn move_sel(&mut self, delta: isize) {
+    fn move_selection(&mut self, delta: isize) {
         let view = self.view_keys();
         if view.is_empty() {
             return;
         }
-        let new = (self.sel as isize + delta).clamp(0, view.len() as isize - 1) as usize;
+        let new = (self.selected as isize + delta).clamp(0, view.len() as isize - 1) as usize;
         if new == 0 && delta < 0 {
             self.go_live();
             return;
         }
-        self.sel = new;
+        self.selected = new;
         if new > 0 {
             self.live = false;
-            self.sel_key = Some(view[new].clone());
+            self.selected_key = Some(view[new].clone());
         }
     }
 
-    pub fn on_key(&mut self, k: KeyEvent) {
-        if k.kind == KeyEventKind::Release {
+    pub fn on_key(&mut self, key: KeyEvent) {
+        if key.kind == KeyEventKind::Release {
             return;
         }
-        if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.quit = true;
             return;
         }
         if self.popup.is_some() {
-            self.popup_key(k);
+            self.popup_key(key);
         } else {
             match self.mode.clone() {
-                Mode::Search => self.search_key(k),
-                Mode::Jump(p) => self.jump_key(k, p),
-                Mode::LogSearch => self.log_search_key(k),
+                Mode::Search => self.search_key(key),
+                Mode::Jump(p) => self.jump_key(key, p),
+                Mode::LogSearch => self.log_search_key(key),
                 Mode::Normal => match self.focus {
-                    Focus::Stream => self.stream_key(k),
-                    Focus::Log => self.log_key(k),
+                    Focus::Stream => self.stream_key(key),
+                    Focus::Log => self.log_key(key),
                 },
             }
         }
@@ -601,19 +602,19 @@ impl App {
         self.sync();
     }
 
-    fn stream_key(&mut self, k: KeyEvent) {
+    fn stream_key(&mut self, key: KeyEvent) {
         let page = self.stream_height.max(1) as isize;
-        match k.code {
+        match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Esc if !self.filters.search.is_empty() => self.filters.search.clear(),
-            KeyCode::Down | KeyCode::Char('j') => self.move_sel(1),
-            KeyCode::Up | KeyCode::Char('k') => self.move_sel(-1),
-            KeyCode::PageDown => self.move_sel(page),
-            KeyCode::PageUp => self.move_sel(-page),
+            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
+            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
+            KeyCode::PageDown => self.move_selection(page),
+            KeyCode::PageUp => self.move_selection(-page),
             KeyCode::Home | KeyCode::Char('g') => self.go_live(),
             KeyCode::End | KeyCode::Char('G') => {
                 let n = self.view().len();
-                self.move_sel(n as isize);
+                self.move_selection(n as isize);
             }
             KeyCode::Char(c @ '1'..='8') => {
                 let kind = Kind::ALL[c as usize - '1' as usize];
@@ -646,7 +647,7 @@ impl App {
                     self.ingest(held);
                 }
             }
-            KeyCode::Char('t') => self.rel_time = !self.rel_time,
+            KeyCode::Char('t') => self.relative_time = !self.relative_time,
             KeyCode::Char('d') => self.debug = !self.debug,
             KeyCode::Char('b') => {
                 self.bell = !self.bell;
@@ -669,8 +670,8 @@ impl App {
         }
     }
 
-    fn search_key(&mut self, k: KeyEvent) {
-        match k.code {
+    fn search_key(&mut self, key: KeyEvent) {
+        match key.code {
             KeyCode::Esc => {
                 self.filters.search.clear();
                 self.mode = Mode::Normal;
@@ -684,9 +685,11 @@ impl App {
         }
     }
 
-    fn jump_key(&mut self, k: KeyEvent, mut prefix: String) {
+    fn jump_key(&mut self, pressed: KeyEvent, mut prefix: String) {
         self.mode = Mode::Normal;
-        let KeyCode::Char(c) = k.code else { return };
+        let KeyCode::Char(c) = pressed.code else {
+            return;
+        };
         if !is_label_key(c) {
             return;
         }
@@ -710,8 +713,8 @@ impl App {
         }
     }
 
-    fn log_search_key(&mut self, k: KeyEvent) {
-        match k.code {
+    fn log_search_key(&mut self, key: KeyEvent) {
+        match key.code {
             KeyCode::Esc => {
                 self.log_query.clear();
                 self.mode = Mode::Normal;
@@ -738,13 +741,13 @@ impl App {
         }
     }
 
-    fn log_key(&mut self, k: KeyEvent) {
+    fn log_key(&mut self, key: KeyEvent) {
         let page = self.log_height.max(1) as isize;
         let Some(t) = self.tabs.get_mut(self.tab) else {
             self.focus = Focus::Stream;
             return;
         };
-        match k.code {
+        match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Tab | KeyCode::Esc => {
                 self.focus = Focus::Stream;
@@ -772,7 +775,7 @@ impl App {
             KeyCode::Char('[') => self.tab = (self.tab + self.tabs.len() - 1) % self.tabs.len(),
             KeyCode::Char(']') => self.tab = (self.tab + 1) % self.tabs.len(),
             KeyCode::Char('x') => self.close_tab(),
-            KeyCode::Char('s') => self.show_ts = !self.show_ts,
+            KeyCode::Char('s') => self.show_timestamps = !self.show_timestamps,
             KeyCode::Char('d') => self.debug = !self.debug,
             KeyCode::Char('/') => {
                 self.log_query.clear();
@@ -789,7 +792,7 @@ impl App {
                 self.confirm(
                     format!("Retry job {name} #{id}?"),
                     body,
-                    ActionReq::RetryJob(pid, id),
+                    ActionRequest::RetryJob(pid, id),
                     false,
                 );
             }
@@ -819,11 +822,11 @@ impl App {
     }
 
     /// `⏎` / jump: a job opens its log; a pipeline lists its jobs; anything else shows details.
-    pub fn open(&mut self, e: &FollowEvent) {
-        match e.kind {
-            Kind::Job => self.open_job(e),
+    pub fn open(&mut self, event: &FollowEvent) {
+        match event.kind {
+            Kind::Job => self.open_job(event),
             Kind::Pipeline => {
-                let id = e.pipeline_id.unwrap_or_default();
+                let id = event.pipeline_id.unwrap_or_default();
                 let keys: Vec<String> = self
                     .rows
                     .iter()
@@ -835,18 +838,21 @@ impl App {
                     self.toast(format!("no jobs of pipeline #{id} seen yet"), false);
                 } else {
                     self.popup = Some(Popup::Jobs {
-                        title: format!("Pipeline #{id} · {}", e.git_ref.as_deref().unwrap_or("")),
+                        title: format!(
+                            "Pipeline #{id} · {}",
+                            event.git_ref.as_deref().unwrap_or("")
+                        ),
                         keys,
                         selected: 0,
                     });
                 }
             }
-            _ => self.popup = Some(self.details(e)),
+            _ => self.popup = Some(self.details(event)),
         }
     }
 
-    fn open_job(&mut self, e: &FollowEvent) {
-        let Some(job_id) = e.job_id else { return };
+    fn open_job(&mut self, event: &FollowEvent) {
+        let Some(job_id) = event.job_id else { return };
         self.show_log = true;
         self.focus = Focus::Log;
         if let Some(i) = self.tabs.iter().position(|t| t.job_id == job_id) {
@@ -863,10 +869,10 @@ impl App {
             return;
         }
         tracing::debug!("job {job_id}: log requested");
-        self.tabs.push(Tab::new(e));
+        self.tabs.push(Tab::new(event));
         self.tab = self.tabs.len() - 1;
         self.outbox.push(Command::WatchJob {
-            project_id: e.project_id,
+            project_id: event.project_id,
             job_id,
         });
     }
@@ -888,7 +894,7 @@ impl App {
         }
     }
 
-    fn confirm(&mut self, title: String, body: Vec<String>, action: ActionReq, danger: bool) {
+    fn confirm(&mut self, title: String, body: Vec<String>, action: ActionRequest, danger: bool) {
         self.popup = Some(Popup::Confirm {
             title,
             body,
@@ -907,17 +913,17 @@ impl App {
             (Kind::Job, Some(id), _) => (
                 format!("{verb} job {} #{id}?", job_name(&e)),
                 if retry {
-                    ActionReq::RetryJob(pid, id)
+                    ActionRequest::RetryJob(pid, id)
                 } else {
-                    ActionReq::CancelJob(pid, id)
+                    ActionRequest::CancelJob(pid, id)
                 },
             ),
             (Kind::Pipeline, _, Some(id)) => (
                 format!("{verb} pipeline #{id}?"),
                 if retry {
-                    ActionReq::RetryPipeline(pid, id)
+                    ActionRequest::RetryPipeline(pid, id)
                 } else {
-                    ActionReq::CancelPipeline(pid, id)
+                    ActionRequest::CancelPipeline(pid, id)
                 },
             ),
             _ => {
@@ -948,9 +954,9 @@ impl App {
         match self.item() {
             Some((pid, Kind::Mr, iid, summary)) => {
                 let (verb, action) = if yes {
-                    ("Approve", ActionReq::Approve(pid, iid))
+                    ("Approve", ActionRequest::Approve(pid, iid))
                 } else {
-                    ("Unapprove", ActionReq::Unapprove(pid, iid))
+                    ("Unapprove", ActionRequest::Unapprove(pid, iid))
                 };
                 self.confirm(format!("{verb} !{iid}?"), vec![summary], action, false);
             }
@@ -989,7 +995,7 @@ impl App {
             .unwrap_or(false);
         let sha = get("sha");
         self.popup = Some(Popup::Merge {
-            pid,
+            project_id: pid,
             iid,
             title,
             target: get("target_branch"),
@@ -1003,7 +1009,7 @@ impl App {
         match self.item() {
             Some((pid, on, iid, summary)) => {
                 self.popup = Some(Popup::Comment {
-                    pid,
+                    project_id: pid,
                     on,
                     iid,
                     title: summary,
@@ -1029,19 +1035,19 @@ impl App {
             .or_else(|| self.setup.default_branches.get(&pid).cloned())
             .unwrap_or_default();
         self.popup = Some(Popup::Run {
-            pid,
+            project_id: pid,
             git_ref,
-            vars: String::new(),
+            variables: String::new(),
             field: 0,
         });
     }
 
-    fn popup_key(&mut self, k: KeyEvent) {
+    fn popup_key(&mut self, key: KeyEvent) {
         let Some(popup) = self.popup.take() else {
             return;
         };
         let keep = match popup {
-            Popup::Help => match k.code {
+            Popup::Help => match key.code {
                 KeyCode::Down | KeyCode::Char('j') => {
                     self.help_scroll += 1;
                     Some(Popup::Help)
@@ -1060,7 +1066,7 @@ impl App {
                 body,
                 action,
                 danger,
-            } => match k.code {
+            } => match key.code {
                 KeyCode::Char('y') | KeyCode::Enter => {
                     self.outbox.push(Command::Act(action));
                     self.toast(format!("{} …", title.trim_end_matches('?')), true);
@@ -1075,17 +1081,17 @@ impl App {
                 }),
             },
             Popup::Merge {
-                pid,
+                project_id: pid,
                 iid,
                 title,
                 target,
                 sha,
                 mut squash,
                 mut remove_branch,
-            } => match k.code {
+            } => match key.code {
                 KeyCode::Char('y') => {
-                    self.outbox.push(Command::Act(ActionReq::Merge {
-                        pid,
+                    self.outbox.push(Command::Act(ActionRequest::Merge {
+                        project_id: pid,
                         iid,
                         squash,
                         remove_source_branch: remove_branch,
@@ -1101,7 +1107,7 @@ impl App {
                         _ => {}
                     }
                     Some(Popup::Merge {
-                        pid,
+                        project_id: pid,
                         iid,
                         title,
                         target,
@@ -1112,16 +1118,16 @@ impl App {
                 }
             },
             Popup::Comment {
-                pid,
+                project_id: pid,
                 on,
                 iid,
                 title,
                 mut input,
-            } => match k.code {
+            } => match key.code {
                 KeyCode::Esc => None,
                 KeyCode::Enter if !input.trim().is_empty() => {
-                    self.outbox.push(Command::Act(ActionReq::Comment {
-                        pid,
+                    self.outbox.push(Command::Act(ActionRequest::Comment {
+                        project_id: pid,
                         on,
                         iid,
                         body: input.trim().to_string(),
@@ -1138,7 +1144,7 @@ impl App {
                         _ => {}
                     }
                     Some(Popup::Comment {
-                        pid,
+                        project_id: pid,
                         on,
                         iid,
                         title,
@@ -1147,38 +1153,38 @@ impl App {
                 }
             },
             Popup::Run {
-                pid,
+                project_id: pid,
                 mut git_ref,
-                mut vars,
+                variables: mut vars,
                 mut field,
-            } => match k.code {
+            } => match key.code {
                 KeyCode::Esc => None,
-                KeyCode::Enter => match parse_vars(&vars) {
+                KeyCode::Enter => match parse_variables(&vars) {
                     Ok(vars) if !git_ref.trim().is_empty() => {
                         let r = git_ref.trim().to_string();
                         self.toast(format!("running a pipeline on {r} …"), true);
-                        self.outbox.push(Command::Act(ActionReq::RunPipeline {
-                            pid,
+                        self.outbox.push(Command::Act(ActionRequest::RunPipeline {
+                            project_id: pid,
                             git_ref: r,
-                            vars,
+                            variables: vars,
                         }));
                         None
                     }
                     Ok(_) => {
                         self.toast("the ref is empty", false);
                         Some(Popup::Run {
-                            pid,
+                            project_id: pid,
                             git_ref,
-                            vars,
+                            variables: vars,
                             field,
                         })
                     }
                     Err(e) => {
                         self.toast(e, false);
                         Some(Popup::Run {
-                            pid,
+                            project_id: pid,
                             git_ref,
-                            vars,
+                            variables: vars,
                             field,
                         })
                     }
@@ -1196,9 +1202,9 @@ impl App {
                         _ => {}
                     }
                     Some(Popup::Run {
-                        pid,
+                        project_id: pid,
                         git_ref,
-                        vars,
+                        variables: vars,
                         field,
                     })
                 }
@@ -1207,7 +1213,7 @@ impl App {
                 title,
                 keys,
                 mut selected,
-            } => match k.code {
+            } => match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => None,
                 KeyCode::Enter => {
                     let e = keys
@@ -1239,7 +1245,7 @@ impl App {
                 lines,
                 url,
                 mut scroll,
-            } => match k.code {
+            } => match key.code {
                 KeyCode::Down | KeyCode::Char('j') => {
                     scroll = (scroll + 1).min(lines.len().saturating_sub(1));
                     Some(Popup::Details {
@@ -1268,8 +1274,8 @@ impl App {
         self.popup = keep;
     }
 
-    fn item_raw(&self, pid: u64, kind: Kind, iid: i64) -> Option<Value> {
-        let root = self.setup.roots.get(&pid)?;
+    fn item_raw(&self, project_id: u64, kind: Kind, iid: i64) -> Option<Value> {
+        let root = self.setup.roots.get(&project_id)?;
         let store = crate::store::Store::open(&root.join(".gled/gled.db")).ok()?;
         let table = if kind == Kind::Mr {
             "merge_requests"
@@ -1277,7 +1283,7 @@ impl App {
             "issues"
         };
         let raw: String = store
-            .conn()
+            .connection()
             .query_row(
                 &format!("SELECT raw FROM {table} WHERE iid = ?1"),
                 [iid],
@@ -1287,8 +1293,8 @@ impl App {
         serde_json::from_str(&raw).ok()
     }
 
-    fn recent_notes(&self, pid: u64, kind: Kind, iid: i64) -> Vec<String> {
-        let Some(root) = self.setup.roots.get(&pid) else {
+    fn recent_notes(&self, project_id: u64, kind: Kind, iid: i64) -> Vec<String> {
+        let Some(root) = self.setup.roots.get(&project_id) else {
             return Vec::new();
         };
         let Ok(store) = crate::store::Store::open(&root.join(".gled/gled.db")) else {
@@ -1299,7 +1305,7 @@ impl App {
         } else {
             "Issue"
         };
-        let Ok(mut stmt) = store.conn().prepare(
+        let Ok(mut stmt) = store.connection().prepare(
             "SELECT COALESCE(u.username, '?'), n.body FROM notes n LEFT JOIN users u ON u.id = n.author_id
              WHERE n.noteable_type = ?1 AND n.noteable_iid = ?2 AND n.system = 0
              ORDER BY n.created_at DESC LIMIT 3",
@@ -1318,27 +1324,27 @@ impl App {
         }
     }
 
-    fn details(&self, e: &FollowEvent) -> Popup {
+    fn details(&self, event: &FollowEvent) -> Popup {
         let mut lines = vec![
-            e.summary.clone(),
+            event.summary.clone(),
             String::new(),
-            format!("project   {}", e.project),
-            format!("when      {}", e.at),
+            format!("project   {}", event.project),
+            format!("when      {}", event.at),
         ];
-        if let Some(a) = &e.actor {
+        if let Some(a) = &event.actor {
             lines.push(format!("by        {a}"));
         }
-        if let Some(r) = &e.git_ref {
+        if let Some(r) = &event.git_ref {
             lines.push(format!("ref       {r}"));
         }
-        let item = match e.kind {
-            Kind::Mr | Kind::Issue => e.iid.map(|i| (e.kind, i)),
-            Kind::Comment => e.on.zip(e.iid),
+        let item = match event.kind {
+            Kind::Mr | Kind::Issue => event.iid.map(|i| (event.kind, i)),
+            Kind::Comment => event.on.zip(event.iid),
             _ => None,
         };
-        let mut title = format!("{} {}", e.kind.title(), e.reference);
+        let mut title = format!("{} {}", event.kind.title(), event.reference);
         if let Some((kind, iid)) = item {
-            match self.item_raw(e.project_id, kind, iid) {
+            match self.item_raw(event.project_id, kind, iid) {
                 Some(raw) => {
                     let s = |k: &str| raw.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                     let users = |k: &str| {
@@ -1380,7 +1386,7 @@ impl App {
                         })
                         .unwrap_or_default();
                     lines.push(format!("labels    {labels}"));
-                    let notes = self.recent_notes(e.project_id, kind, iid);
+                    let notes = self.recent_notes(event.project_id, kind, iid);
                     if !notes.is_empty() {
                         lines.push(String::new());
                         lines.push("latest comments".into());
@@ -1396,15 +1402,15 @@ impl App {
         Popup::Details {
             title,
             lines,
-            url: e.url.clone(),
+            url: event.url.clone(),
             scroll: 0,
         }
     }
 }
 
 /// `K=V K2=V2` (spaces or commas) into variables.
-pub fn parse_vars(s: &str) -> Result<Vec<(String, String)>, String> {
-    s.split([' ', ','])
+pub fn parse_variables(text: &str) -> Result<Vec<(String, String)>, String> {
+    text.split([' ', ','])
         .filter(|p| !p.is_empty())
         .map(|p| match p.split_once('=') {
             Some((k, v)) if !k.is_empty() => Ok((k.to_string(), v.to_string())),

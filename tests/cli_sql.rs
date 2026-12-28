@@ -1,13 +1,13 @@
 //! `gled sql` and `gled report` on a workspace pulled from fixtures (PLAN-0011).
 
-mod common;
+mod harness;
 
 use serde_json::Value;
 use wiremock::MockServer;
 
 async fn setup() -> (tempfile::TempDir, MockServer) {
     let server = MockServer::start().await;
-    common::mount_fixtures(&server).await;
+    harness::mount_fixtures(&server).await;
     let tmp = tempfile::tempdir().unwrap();
     let root =
         gled::workspace::create(&tmp.path().join("g"), gled::workspace::Kind::Group).unwrap();
@@ -15,7 +15,7 @@ async fn setup() -> (tempfile::TempDir, MockServer) {
         .unwrap()
         .save_to(&root)
         .unwrap();
-    common::fixture_workspace(&tmp.path().join("g/web"), &server.uri());
+    harness::fixture_workspace(&tmp.path().join("g/web"), &server.uri());
     root.store()
         .unwrap()
         .index_upsert(
@@ -23,7 +23,7 @@ async fn setup() -> (tempfile::TempDir, MockServer) {
             "web",
         )
         .unwrap();
-    let out = common::gled(&tmp.path().join("cfg"))
+    let out = harness::gled(&tmp.path().join("cfg"))
         .arg("-C")
         .arg(tmp.path().join("g/web"))
         .arg("pull")
@@ -37,14 +37,14 @@ async fn setup() -> (tempfile::TempDir, MockServer) {
     (tmp, server)
 }
 
-fn gled(tmp: &tempfile::TempDir, dir: &str) -> assert_cmd::Command {
-    let mut c = common::gled(&tmp.path().join("cfg"));
-    c.arg("-C").arg(tmp.path().join(dir)).arg("--no-input");
+fn gled(tempdir: &tempfile::TempDir, dir: &str) -> assert_cmd::Command {
+    let mut c = harness::gled(&tempdir.path().join("cfg"));
+    c.arg("-C").arg(tempdir.path().join(dir)).arg("--no-input");
     c
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sql_formats_readonly_and_schema() {
+async fn sql_is_read_only_and_prints_every_format() {
     let (tmp, _s) = setup().await;
     let q = "SELECT iid, state, draft FROM v_merge_requests ORDER BY iid";
     gled(&tmp, "g/web")

@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::Args;
 use serde::Serialize;
 
-use super::Ctx;
+use super::CommandContext;
 use crate::auth;
 use crate::config::Config;
 use crate::exit::Exit;
@@ -38,8 +38,8 @@ struct Section {
     remote_error: Option<String>,
 }
 
-pub fn run(ctx: &Ctx, args: StatusArgs) -> Result<Exit> {
-    let chain = ctx.require_chain()?;
+pub fn run(cx: &CommandContext, args: StatusArgs) -> Result<Exit> {
+    let chain = cx.require_chain()?;
     let ws = chain.current.clone();
     let cfg = Config::load(Some(&chain))?;
     let target = chain
@@ -72,17 +72,17 @@ pub fn run(ctx: &Ctx, args: StatusArgs) -> Result<Exit> {
 
     let mut sections = Vec::new();
     for w in &workspaces {
-        sections.push(section(ctx, w, me.as_deref(), client.as_ref())?);
+        sections.push(section(cx, w, me.as_deref(), client.as_ref())?);
     }
 
     let any = |f: &dyn Fn(&Entry) -> bool| sections.iter().any(|s| s.local.iter().any(f));
     let blocked = any(&|e| e.code == 'C' || e.code == '!');
     let changed = any(&|_| true);
 
-    if ctx.out.json {
-        ctx.out.json(&sections)?;
+    if cx.out.json {
+        cx.out.json(&sections)?;
     } else {
-        ctx.out.text(&render(&sections, ws.kind != Kind::Project))?;
+        cx.out.text(&render(&sections, ws.kind != Kind::Project))?;
     }
     Ok(match (args.exit_code, blocked, changed) {
         (true, true, _) => Exit::Blocked,
@@ -92,26 +92,26 @@ pub fn run(ctx: &Ctx, args: StatusArgs) -> Result<Exit> {
 }
 
 fn section(
-    ctx: &Ctx,
-    w: &Workspace,
+    cx: &CommandContext,
+    workspace: &Workspace,
     me: Option<&str>,
     client: Option<&crate::api::Client>,
 ) -> Result<Section> {
-    let store = w.store()?;
+    let store = workspace.store()?;
     let project = store
-        .meta_get("project_path")?
-        .or(store.meta_get("group_path")?)
-        .unwrap_or_else(|| w.root.display().to_string());
+        .meta("project_path")?
+        .or(store.meta("group_path")?)
+        .unwrap_or_else(|| workspace.root.display().to_string());
     let last_pull: Option<String> =
         store
-            .conn()
+            .connection()
             .query_row("SELECT MAX(last_sync_at) FROM sync_state", [], |r| r.get(0))?;
-    let local = status::local_status(&w.root, &store, me)?;
+    let local = status::local_status(&workspace.root, &store, me)?;
     let (mut remote, mut remote_error) = (None, None);
     if let (Some(client), Some(pid)) = (
         client,
         store
-            .meta_get("project_id")?
+            .meta("project_id")?
             .and_then(|p| p.parse::<u64>().ok()),
     ) {
         let (a, b, c) = (
@@ -123,7 +123,7 @@ fn section(
             remote_error = Some("never pulled; run `gled pull`".into());
         } else {
             let known = status::Known::load(&store)?;
-            match ctx.block_on(status::remote_status(client, pid, a, b, c, &known)) {
+            match cx.block_on(status::remote_status(client, pid, a, b, c, &known)) {
                 Ok(r) => remote = Some(r),
                 Err(e) => remote_error = Some(format!("unavailable ({e})")),
             }
@@ -131,7 +131,7 @@ fn section(
     }
     Ok(Section {
         project,
-        dir: w.root.clone(),
+        dir: workspace.root.clone(),
         last_pull,
         local,
         remote,
@@ -139,16 +139,16 @@ fn section(
     })
 }
 
-fn remote_line(r: &RemoteStatus) -> String {
-    if r.is_empty() {
+fn remote_line(status: &RemoteStatus) -> String {
+    if status.is_empty() {
         return "Remote: up to date with the last pull".into();
     }
     let mut parts = Vec::new();
-    let plus = if r.capped { "+" } else { "" };
+    let plus = if status.capped { "+" } else { "" };
     for (n, one, many) in [
-        (r.merge_requests, "merge request", "merge requests"),
-        (r.issues, "issue", "issues"),
-        (r.pipelines, "pipeline", "pipelines"),
+        (status.merge_requests, "merge request", "merge requests"),
+        (status.issues, "issue", "issues"),
+        (status.pipelines, "pipeline", "pipelines"),
     ] {
         if n > 0 {
             parts.push(format!("{n}{plus} {}", if n == 1 { one } else { many }));
@@ -158,14 +158,14 @@ fn remote_line(r: &RemoteStatus) -> String {
     if !parts.is_empty() {
         s.push_str(&format!("{} updated", parts.join(", ")));
     }
-    if r.comments > 0 {
+    if status.comments > 0 {
         if !parts.is_empty() {
             s.push_str(", ");
         }
         s.push_str(&format!(
             "{} new comment{}",
-            r.comments,
-            if r.comments == 1 { "" } else { "s" }
+            status.comments,
+            if status.comments == 1 { "" } else { "s" }
         ));
     }
     s.push_str(" since the last pull; run `gled pull`");
@@ -216,11 +216,11 @@ fn render(sections: &[Section], multi: bool) -> String {
 }
 
 /// Resolve a user-supplied path to `(workspace-relative path, absolute path)`.
-pub fn workspace_rel(ctx: &Ctx, root: &Path, p: &Path) -> Option<(String, PathBuf)> {
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
+pub fn relative_path(cx: &CommandContext, root: &Path, path: &Path) -> Option<(String, PathBuf)> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        ctx.cwd.join(p)
+        cx.current_dir.join(path)
     };
     let abs = normalize(&abs);
     let rel = abs
@@ -231,10 +231,10 @@ pub fn workspace_rel(ctx: &Ctx, root: &Path, p: &Path) -> Option<(String, PathBu
     Some((rel, abs))
 }
 
-fn normalize(p: &Path) -> PathBuf {
+fn normalize(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
-    for c in p.components() {
+    for c in path.components() {
         match c {
             Component::CurDir => {}
             Component::ParentDir => {

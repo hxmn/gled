@@ -3,34 +3,34 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
 
-use super::Ctx;
+use super::CommandContext;
 use super::sql::{Format, print, targets};
 use crate::config::registry;
 use crate::exit::{Exit, ExitError};
 use crate::report::Table;
-use crate::report::reports::{self, Opts};
+use crate::report::reports::{self, ReportOptions};
 use crate::store::Store;
 
 #[derive(Debug, Subcommand)]
-pub enum ReportCmd {
+pub enum ReportCommand {
     /// Merge speed, review latency, open/stale MRs, reviewer load
-    MrFlow(Common),
+    MrFlow(ReportArgs),
     /// Issues opened/closed per week, age of open issues, open issues per label
-    Issues(Common),
+    Issues(ReportArgs),
     /// Pipeline success rate and duration, job failure rates, flaky jobs, slow stages
     Ci {
         #[command(flatten)]
-        common: Common,
+        shared: ReportArgs,
         /// Only pipelines/jobs of this ref
         #[arg(long = "ref")]
         git_ref: Option<String>,
     },
     /// Artifact and package storage by age, job, ref and name; what cleanup would free
-    Storage(Common),
+    Storage(ReportArgs),
 }
 
 #[derive(Debug, Args)]
-pub struct Common {
+pub struct ReportArgs {
     /// Period to report on, e.g. 30d, 12w
     #[arg(long, default_value = "90d")]
     pub since: String,
@@ -39,26 +39,31 @@ pub struct Common {
     pub format: Format,
 }
 
-pub fn run(ctx: &Ctx, cmd: ReportCmd) -> Result<Exit> {
-    let (common, git_ref) = match &cmd {
-        ReportCmd::MrFlow(c) | ReportCmd::Issues(c) | ReportCmd::Storage(c) => (c, None),
-        ReportCmd::Ci { common, git_ref } => (common, git_ref.clone()),
+pub fn run(cx: &CommandContext, command: ReportCommand) -> Result<Exit> {
+    let (common, git_ref) = match &command {
+        ReportCommand::MrFlow(c) | ReportCommand::Issues(c) | ReportCommand::Storage(c) => {
+            (c, None)
+        }
+        ReportCommand::Ci {
+            shared: common,
+            git_ref,
+        } => (common, git_ref.clone()),
     };
     let since = registry::parse_duration(&common.since)
         .map_err(|e| ExitError::usage(format!("--since: {e}")))?;
     let since = jiff::Timestamp::now()
         .checked_sub(jiff::SignedDuration::try_from(since)?)?
         .to_string();
-    let opts = Opts { since, git_ref };
-    let (targets, multi) = targets(ctx)?;
+    let opts = ReportOptions { since, git_ref };
+    let (targets, multi) = targets(cx)?;
     let mut merged: Vec<Table> = Vec::new();
     for (label, ws) in &targets {
         let store = Store::open_read_only(&ws.db_path())?;
-        let tables = match &cmd {
-            ReportCmd::MrFlow(_) => reports::mr_flow(&store, &opts)?,
-            ReportCmd::Issues(_) => reports::issues(&store, &opts)?,
-            ReportCmd::Ci { .. } => reports::ci(&store, &opts)?,
-            ReportCmd::Storage(_) => reports::storage(&store, &opts)?,
+        let tables = match &command {
+            ReportCommand::MrFlow(_) => reports::mr_flow(&store, &opts)?,
+            ReportCommand::Issues(_) => reports::issues(&store, &opts)?,
+            ReportCommand::Ci { .. } => reports::ci(&store, &opts)?,
+            ReportCommand::Storage(_) => reports::storage(&store, &opts)?,
         };
         for (i, t) in tables.into_iter().enumerate() {
             let t = if multi {
@@ -72,6 +77,6 @@ pub fn run(ctx: &Ctx, cmd: ReportCmd) -> Result<Exit> {
             }
         }
     }
-    print(ctx, common.format, &merged)?;
+    print(cx, common.format, &merged)?;
     Ok(Exit::Ok)
 }

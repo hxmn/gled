@@ -57,34 +57,38 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn trunc(s: &str, w: usize) -> String {
-    if s.width() <= w {
-        return s.to_string();
+fn truncate(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_string();
     }
     let mut out = String::new();
     let mut used = 0;
-    for c in s.chars() {
+    for c in text.chars() {
         let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + cw + 1 > w {
+        if used + cw + 1 > width {
             break;
         }
         out.push(c);
         used += cw;
     }
-    if w > 0 {
+    if width > 0 {
         out.push('…');
     }
     out
 }
 
-fn fit(t: &super::theme::Theme, s: &str, w: usize) -> String {
-    let s = trunc(&t.sym(s), w);
-    if t.ascii { s.replace('…', "~") } else { s }
+fn fit(theme: &super::theme::Theme, text: &str, width: usize) -> String {
+    let s = truncate(&theme.symbol(text), width);
+    if theme.ascii {
+        s.replace('…', "~")
+    } else {
+        s
+    }
 }
 
-fn pad(s: &str, w: usize) -> String {
-    let s = trunc(s, w);
-    let n = w.saturating_sub(s.width());
+fn pad(text: &str, width: usize) -> String {
+    let s = truncate(text, width);
+    let n = width.saturating_sub(s.width());
     format!("{s}{}", " ".repeat(n))
 }
 
@@ -101,18 +105,18 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
     let t = app.theme();
     let state = if app.paused {
         Span::styled(
-            t.sym(&format!("⏸ paused · {} new", app.held.len())),
+            t.symbol(&format!("⏸ paused · {} new", app.held.len())),
             t.state(State::Pending),
         )
     } else if let Some(e) = &app.status.last_error {
         Span::styled(
-            t.sym(&format!("⚠ {}", trunc(e, 40))),
+            t.symbol(&format!("⚠ {}", truncate(e, 40))),
             t.state(State::Failed),
         )
     } else {
         let iv = humantime::format_duration(app.setup.interval).to_string();
         let ws = if app.status.websocket { " +ws" } else { "" };
-        Span::styled(t.sym(&format!("● live {iv}{ws}")), t.state(State::Ok))
+        Span::styled(t.symbol(&format!("● live {iv}{ws}")), t.state(State::Ok))
     };
     let budget = match app.status.rate {
         Some(r) if r.limit > 0 => format!("{}/{}", r.observed, r.limit),
@@ -120,7 +124,7 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
     };
     let clock = app
         .now()
-        .to_zoned(app.tz.clone())
+        .to_zoned(app.time_zone.clone())
         .strftime("%H:%M:%S")
         .to_string();
     let mut right = Vec::new();
@@ -174,7 +178,7 @@ fn chips(f: &mut Frame, area: Rect, app: &App) {
     ));
     match app.mode {
         Mode::Search => left.push(Span::styled(
-            t.sym(&format!("   /{}▏", app.filters.search)),
+            t.symbol(&format!("   /{}▏", app.filters.search)),
             t.accent(),
         )),
         _ if !app.filters.search.is_empty() => left.push(Span::styled(
@@ -215,23 +219,23 @@ fn stream(f: &mut Frame, area: Rect, app: &mut App) {
     } else if app.unseen > 0 {
         format!(" ⇡ {} new · g to follow ", app.unseen)
     } else {
-        format!(" {}/{} ", app.sel + 1, view.len())
+        format!(" {}/{} ", app.selected + 1, view.len())
     };
     let b = block(app, focused)
         .title(Span::styled(
             " Activity ",
             Style::new().add_modifier(Modifier::BOLD),
         ))
-        .title(Line::from(t.sym(&position)).right_aligned());
+        .title(Line::from(t.symbol(&position)).right_aligned());
     let inner = b.inner(area);
     let h = inner.height as usize;
     let w = inner.width as usize;
     let mut off = if app.live { 0 } else { app.offset };
-    if app.sel < off {
-        off = app.sel;
+    if app.selected < off {
+        off = app.selected;
     }
-    if h > 0 && app.sel >= off + h {
-        off = app.sel + 1 - h;
+    if h > 0 && app.selected >= off + h {
+        off = app.selected + 1 - h;
     }
     app.offset = off;
     app.stream_height = h;
@@ -242,7 +246,7 @@ fn stream(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             "Nothing matches the filters · 0 shows all kinds · Esc clears the search"
         };
-        let p = Paragraph::new(Line::styled(t.sym(msg), t.dim()).centered()).block(b);
+        let p = Paragraph::new(Line::styled(t.symbol(msg), t.dim()).centered()).block(b);
         f.render_widget(p, area);
         return;
     }
@@ -262,33 +266,33 @@ fn stream(f: &mut Frame, area: Rect, app: &mut App) {
         .unwrap_or(0)
         .max(8);
     let lines: Vec<Line> = shown()
-        .map(|(i, e)| row(app, e, w, pw, tw, i == app.sel && focused))
+        .map(|(i, e)| row(app, e, w, pw, tw, i == app.selected && focused))
         .collect();
     f.render_widget(Paragraph::new(lines).block(b), area);
 }
 
 fn row(
     app: &App,
-    e: &FollowEvent,
+    event: &FollowEvent,
     width: usize,
-    pw: usize,
-    tw: usize,
+    project_width: usize,
+    time_width: usize,
     selected: bool,
 ) -> Line<'static> {
     let t = app.theme();
-    let style = t.row(e);
+    let style = t.row(event);
     let mut left = vec![
-        Span::styled(format!(" {:>tw$} ", app.time(&e.at)), t.dim()),
-        Span::styled(format!("{} ", t.glyph(e)), style),
-        Span::styled(format!("{:<9}", e.kind.name()), t.kind(e.kind)),
+        Span::styled(format!(" {:>time_width$} ", app.time(&event.at)), t.dim()),
+        Span::styled(format!("{} ", t.glyph(event)), style),
+        Span::styled(format!("{:<9}", event.kind.name()), t.kind(event.kind)),
     ];
-    if pw > 0 {
+    if project_width > 0 {
         left.push(Span::styled(
-            format!("{} ", pad(app.project_label(&e.project), pw)),
+            format!("{} ", pad(app.project_label(&event.project), project_width)),
             t.dim(),
         ));
     }
-    let label = app.labels.get(&e.key).map(|l| {
+    let label = app.labels.get(&event.key).map(|l| {
         let hot = matches!(&app.mode, Mode::Jump(p) if l.starts_with(p.as_str()));
         let st = if hot {
             t.label()
@@ -301,13 +305,13 @@ fn row(
     });
     let used: usize =
         left.iter().map(|s| s.content.width()).sum::<usize>() + if label.is_some() { 5 } else { 1 };
-    let summary_style = if e.state == State::Failed {
+    let summary_style = if event.state == State::Failed {
         style
     } else {
         Style::new()
     };
     left.push(Span::styled(
-        fit(&t, &e.summary, width.saturating_sub(used)),
+        fit(&t, &event.summary, width.saturating_sub(used)),
         summary_style,
     ));
     let mut line = spread(
@@ -369,9 +373,9 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
     };
     let b = block(app, focused)
         .title(Line::from(title))
-        .title(Line::from(t.sym(&right)).right_aligned())
+        .title(Line::from(t.symbol(&right)).right_aligned())
         .title_bottom(Line::from(Span::styled(
-            t.sym(&bottom.content),
+            t.symbol(&bottom.content),
             bottom.style,
         )));
     let inner = b.inner(area);
@@ -392,9 +396,9 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
     for (vis, &li) in tab.rows.iter().enumerate().skip(off).take(h) {
         let l = &tab.log.lines[li];
         let mut spans = Vec::new();
-        if app.show_ts {
+        if app.show_timestamps {
             spans.push(Span::styled(
-                format!("{:<8} ", l.ts.as_deref().unwrap_or("")),
+                format!("{:<8} ", l.timestamp.as_deref().unwrap_or("")),
                 t.dim(),
             ));
         }
@@ -443,10 +447,10 @@ fn log_panel(f: &mut Frame, area: Rect, app: &mut App) {
     if !tab.loaded {
         match &tab.error {
             Some(_) => lines.push(Line::styled(
-                t.sym(&format!(" ⚠ {}", tab_error(tab))),
+                t.symbol(&format!(" ⚠ {}", tab_error(tab))),
                 t.state(State::Failed),
             )),
-            None => lines.push(Line::styled(t.sym(" fetching the log…"), t.dim())),
+            None => lines.push(Line::styled(t.symbol(" fetching the log…"), t.dim())),
         }
     } else if n == 0 {
         lines.push(Line::styled(" (empty log)", t.dim()));
@@ -501,7 +505,7 @@ fn hints(app: &App, text: &str) -> Line<'static> {
 
 fn hints_fit(app: &App, text: &str, width: usize) -> Line<'static> {
     let t = app.theme();
-    let text = t.sym(text);
+    let text = t.symbol(text);
     let mut items: Vec<&str> = text.split("  ").filter(|s| !s.is_empty()).collect();
     let help = items
         .iter()
@@ -532,7 +536,7 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
             t.state(State::Failed)
         };
         f.render_widget(
-            Paragraph::new(Line::styled(format!(" {}", t.sym(&toast.text)), st)),
+            Paragraph::new(Line::styled(format!(" {}", t.symbol(&toast.text)), st)),
             area,
         );
         return;
@@ -564,9 +568,9 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-fn centered(area: Rect, w: u16, h: u16) -> Rect {
-    let w = w.min(area.width.saturating_sub(2));
-    let h = h.min(area.height.saturating_sub(2));
+fn centered(area: Rect, width: u16, height: u16) -> Rect {
+    let w = width.min(area.width.saturating_sub(2));
+    let h = height.min(area.height.saturating_sub(2));
     Rect {
         x: area.x + (area.width - w) / 2,
         y: area.y + (area.height - h) / 2,
@@ -629,7 +633,7 @@ fn key_lines(app: &App, title: &str, keys: &[(&str, &str)]) -> Vec<Line<'static>
         }
         lines.push(Line::from(vec![
             Span::styled(
-                format!("{:<14}", t.sym(k)),
+                format!("{:<14}", t.symbol(k)),
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             Span::raw(d.to_string()),
@@ -701,8 +705,8 @@ fn popup(f: &mut Frame, area: Rect, app: &App) {
             let check = |on: bool| if on { "[x]" } else { "[ ]" };
             let lines = vec![
                 Line::raw(""),
-                Line::raw(format!(" {}", trunc(title, 66))),
-                Line::styled(t.sym(&format!(" into {target} at {sha}")), t.dim()),
+                Line::raw(format!(" {}", truncate(title, 66))),
+                Line::styled(t.symbol(&format!(" into {target} at {sha}")), t.dim()),
                 Line::raw(""),
                 Line::raw(format!(" s  {} squash commits", check(*squash))),
                 Line::raw(format!(
@@ -728,11 +732,11 @@ fn popup(f: &mut Frame, area: Rect, app: &App) {
         } => {
             let sigil = if *on == Kind::Mr { "!" } else { "#" };
             let lines = vec![
-                Line::styled(format!(" {}", trunc(title, 70)), t.dim()),
+                Line::styled(format!(" {}", truncate(title, 70)), t.dim()),
                 Line::raw(""),
                 Line::from(vec![
                     Span::styled(" > ", t.accent()),
-                    Span::raw(t.sym(&format!("{input}▏"))),
+                    Span::raw(t.symbol(&format!("{input}▏"))),
                 ]),
                 Line::raw(""),
                 hints(app, "⏎ send  Esc cancel"),
@@ -744,7 +748,7 @@ fn popup(f: &mut Frame, area: Rect, app: &App) {
         }
         Popup::Run {
             git_ref,
-            vars,
+            variables: vars,
             field,
             ..
         } => {
@@ -757,7 +761,7 @@ fn popup(f: &mut Frame, area: Rect, app: &App) {
                 };
                 Line::from(vec![
                     Span::styled(format!(" {label:<10}"), st),
-                    Span::raw(t.sym(&format!("{v}{cursor}"))),
+                    Span::raw(t.symbol(&format!("{v}{cursor}"))),
                 ])
             };
             let lines = vec![
@@ -806,7 +810,8 @@ fn popup(f: &mut Frame, area: Rect, app: &App) {
             let r = centered(area, 50, lines.len() as u16 + 2);
             f.render_widget(Clear, r);
             f.render_widget(
-                Paragraph::new(lines).block(block(app, true).title(t.sym(&format!(" {title} ")))),
+                Paragraph::new(lines)
+                    .block(block(app, true).title(t.symbol(&format!(" {title} ")))),
                 r,
             );
         }
@@ -818,13 +823,13 @@ fn popup(f: &mut Frame, area: Rect, app: &App) {
         } => {
             let mut body: Vec<Line> = lines
                 .iter()
-                .map(|l| Line::raw(format!(" {}", t.sym(l))))
+                .map(|l| Line::raw(format!(" {}", t.symbol(l))))
                 .collect();
             body.push(Line::raw(""));
             body.push(hints(app, "o browser  ↑↓ scroll  Esc close"));
             let r = centered(area, 84, body.len() as u16 + 2);
             f.render_widget(Clear, r);
-            let b = block(app, true).title(format!(" {} ", trunc(title, 70)));
+            let b = block(app, true).title(format!(" {} ", truncate(title, 70)));
             f.render_widget(Paragraph::new(body).block(b).scroll((*scroll as u16, 0)), r);
         }
     }

@@ -13,8 +13,8 @@ pub struct GitlabVersion {
 }
 
 impl GitlabVersion {
-    pub fn parse(s: &str) -> Option<Self> {
-        let core = s.trim().split(['-', '+', ' ']).next()?;
+    pub fn parse(text: &str) -> Option<Self> {
+        let core = text.trim().split(['-', '+', ' ']).next()?;
         let mut it = core.split('.').map(|p| p.parse::<u32>());
         let major = it.next()?.ok()?;
         let minor = it.next().unwrap_or(Ok(0)).ok()?;
@@ -67,7 +67,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_and_gates() {
+    fn old_versions_are_rejected() {
         let v = GitlabVersion::parse("18.11.13-ee").unwrap();
         assert_eq!((v.major, v.minor, v.patch), (18, 11, 13));
         assert!(v.at_least(18, 0));

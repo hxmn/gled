@@ -7,13 +7,13 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::Value;
 
-use super::Ctx;
+use super::CommandContext;
 use super::project::Remote;
 use crate::api::endpoints::actions as a;
 use crate::exit::Exit;
 
 #[derive(Debug, Subcommand)]
-pub enum JobCmd {
+pub enum JobCommand {
     /// Print the log of a job
     Log {
         id: i64,
@@ -31,13 +31,13 @@ pub enum JobCmd {
 
 const FINISHED: &[&str] = &["success", "failed", "canceled", "skipped", "manual"];
 
-pub fn run(ctx: &Ctx, cmd: JobCmd) -> Result<Exit> {
-    let JobCmd::Log {
+pub fn run(cx: &CommandContext, command: JobCommand) -> Result<Exit> {
+    let JobCommand::Log {
         id,
         follow,
         timeout,
         interval,
-    } = cmd;
+    } = command;
     let deadline = match timeout {
         Some(t) => Some(
             std::time::Instant::now()
@@ -46,9 +46,9 @@ pub fn run(ctx: &Ctx, cmd: JobCmd) -> Result<Exit> {
         ),
         None => None,
     };
-    let r = Remote::open(ctx)?;
-    let pid = r.local.pid;
-    ctx.block_on(async {
+    let r = Remote::open(cx)?;
+    let pid = r.local.project_id;
+    cx.block_on(async {
         let mut printed = 0usize;
         loop {
             let text = r.client.get_text(&a::job_trace(pid, id)).await?;

@@ -9,15 +9,15 @@ use anyhow::Result;
 use clap::Args;
 use tokio::sync::mpsc;
 
-use super::Ctx;
+use super::CommandContext;
 use crate::api::endpoints::meta;
 use crate::api::version;
 use crate::auth;
 use crate::config::Config;
 use crate::config::registry::parse_duration;
 use crate::exit::{Exit, ExitError};
-use crate::follow::engine::{self, Engine, Msg, Target};
-use crate::follow::{Filters, parse_kinds, plain, tui, ws};
+use crate::follow::engine::{self, Engine, Message, Target};
+use crate::follow::{Filters, parse_kinds, plain, tui, websocket};
 use crate::session;
 use crate::workspace::{self, Kind as WsKind};
 
@@ -65,11 +65,11 @@ pub struct FollowArgs {
     pub websocket: bool,
 }
 
-fn duration(flag: &str, s: &str) -> Result<Duration> {
-    Ok(parse_duration(s).map_err(|e| ExitError::usage(format!("--{flag}: {e}")))?)
+fn duration(flag: &str, text: &str) -> Result<Duration> {
+    Ok(parse_duration(text).map_err(|e| ExitError::usage(format!("--{flag}: {e}")))?)
 }
 
-pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
+pub fn run(cx: &CommandContext, args: FollowArgs) -> Result<Exit> {
     let interval = duration("interval", &args.interval)?;
     if interval < Duration::from_secs(2) {
         return Err(ExitError::usage("--interval: the minimum is 2s").into());
@@ -93,7 +93,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
         }
     }
 
-    let chain = ctx.require_chain()?;
+    let chain = cx.require_chain()?;
     let ws = chain.current.clone();
     let cfg = Config::load(Some(&chain))?;
     let target = chain
@@ -108,7 +108,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
             )
         })?;
     let me = session::username(&chain, &target.host);
-    let ws_cfg = args.websocket.then(|| ws::Config {
+    let ws_cfg = args.websocket.then(|| websocket::Config {
         base: target.base_url.clone(),
         token: cred.token.clone(),
         project_ids: Vec::new(),
@@ -138,8 +138,8 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
             system_notes: cfg.bool("render.system_notes"),
         },
     };
-    let json = ctx.out.json;
-    let quiet = ctx.global.quiet;
+    let json = cx.out.json;
+    let quiet = cx.global.quiet;
     let interactive = match choose_mode(
         json,
         std::io::stdin().is_terminal(),
@@ -177,13 +177,13 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
             .filter_map(|t| Some((t.id, default_branch(t.root.as_ref()?)?)))
             .collect(),
         theme: tui::theme::Theme {
-            color: ctx.out.color,
+            color: cx.out.color,
             ascii: args.ascii || !tui::theme::utf8_locale(),
         },
         bell: !args.no_bell,
     });
 
-    ctx.block_on(async move {
+    cx.block_on(async move {
         let md = meta::metadata(&client).await?;
         version::check_supported(&md.version, version::allow_unsupported_from_env())?;
         let (tx, mut rx) = mpsc::channel(64);
@@ -193,7 +193,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
             w.project_ids = targets.iter().map(|t| t.id).collect();
             let connected = Arc::new(AtomicBool::new(false));
             eng.set_websocket(connected.clone());
-            tokio::spawn(ws::run(w, cmd_tx.clone(), connected))
+            tokio::spawn(websocket::run(w, cmd_tx.clone(), connected))
         });
         let engine = tokio::spawn(eng.run(tx, Some(cmd_rx)));
         if let Some(setup) = setup {
@@ -220,13 +220,13 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
                 _ = tokio::signal::ctrl_c() => break,
                 msg = rx.recv() => match msg {
                     None => break,
-                    Some(Msg::Events(events)) => {
+                    Some(Message::Events(events)) => {
                         let shown: Vec<_> = events.into_iter().filter(|e| filters.accepts(e)).collect();
                         if !plain::print(&shown, json) {
                             break;
                         }
                     }
-                    Some(Msg::Status(s)) => {
+                    Some(Message::Status(s)) => {
                         if s.websocket != websocket {
                             websocket = s.websocket;
                             tracing::info!("websocket {}", if websocket { "connected" } else { "disconnected" });
@@ -238,7 +238,7 @@ pub fn run(ctx: &Ctx, args: FollowArgs) -> Result<Exit> {
                             last_error = s.last_error;
                         }
                     }
-                    Some(Msg::Warning(w)) if !quiet => eprintln!("warning: {w}"),
+                    Some(Message::Warning(w)) if !quiet => eprintln!("warning: {w}"),
                     Some(_) => {}
                 },
             }
@@ -277,8 +277,8 @@ fn choose_mode(
     }
 }
 
-async fn shutdown(cmds: mpsc::Sender<engine::Command>, engine: tokio::task::JoinHandle<()>) {
-    let _ = cmds.send(engine::Command::Shutdown).await;
+async fn shutdown(commands: mpsc::Sender<engine::Command>, engine: tokio::task::JoinHandle<()>) {
+    let _ = commands.send(engine::Command::Shutdown).await;
     let abort = engine.abort_handle();
     if tokio::time::timeout(Duration::from_secs(30), engine)
         .await
@@ -288,8 +288,8 @@ async fn shutdown(cmds: mpsc::Sender<engine::Command>, engine: tokio::task::Join
     }
 }
 
-fn chain_name(ws: &workspace::Workspace) -> Option<String> {
-    ws.store().ok()?.meta_get("group_path").ok()?
+fn chain_name(workspace: &workspace::Workspace) -> Option<String> {
+    workspace.store().ok()?.meta("group_path").ok()?
 }
 
 fn default_branch(root: &std::path::Path) -> Option<String> {
@@ -298,25 +298,25 @@ fn default_branch(root: &std::path::Path) -> Option<String> {
     raw.get("default_branch")?.as_str().map(str::to_string)
 }
 
-fn targets(ws: &workspace::Workspace) -> Result<Vec<Target>> {
-    let store = ws.store()?;
-    if ws.kind == WsKind::Project {
+fn targets(workspace: &workspace::Workspace) -> Result<Vec<Target>> {
+    let store = workspace.store()?;
+    if workspace.kind == WsKind::Project {
         let id = store
-            .meta_get("project_id")?
+            .meta("project_id")?
             .and_then(|p| p.parse().ok())
             .ok_or_else(|| {
                 ExitError::usage("this workspace has no project id; re-run `gled init`")
             })?;
-        let path = store.meta_get("project_path")?.unwrap_or_default();
+        let path = store.meta("project_path")?.unwrap_or_default();
         return Ok(vec![Target {
             id,
             path,
-            root: Some(ws.root.clone()),
+            root: Some(workspace.root.clone()),
         }]);
     }
     let mut out = Vec::new();
     for p in store.index_list()? {
-        let dir = ws.root.join(&p.local_dir);
+        let dir = workspace.root.join(&p.local_dir);
         out.push(Target {
             id: p.id as u64,
             path: p.path_with_namespace.clone(),

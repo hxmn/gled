@@ -32,13 +32,13 @@ use crate::secret::Secret;
 pub type Result<T, E = ApiError> = std::result::Result<T, E>;
 
 /// Percent-encode a path parameter (`group/project` -> `group%2Fproject`).
-pub fn enc(s: &str) -> String {
+pub fn encode(text: &str) -> String {
     const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'.')
         .remove(b'_')
         .remove(b'~');
-    percent_encoding::utf8_percent_encode(s, SET).to_string()
+    percent_encoding::utf8_percent_encode(text, SET).to_string()
 }
 
 /// Settings for [`Client::new`].
@@ -197,7 +197,7 @@ impl ApiResponse {
 
 /// The last `RateLimit-*` values GitLab reported.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
-pub struct RateLimitInfo {
+pub struct RateLimit {
     pub limit: u64,
     pub remaining: u64,
     pub observed: u64,
@@ -205,12 +205,12 @@ pub struct RateLimitInfo {
 
 struct Inner {
     requests: AtomicU64,
-    rate_limit: std::sync::Mutex<Option<RateLimitInfo>>,
+    rate_limit: std::sync::Mutex<Option<RateLimit>>,
     not_before: std::sync::Mutex<Option<Instant>>,
     http: reqwest::Client,
     base: Url,
     api: Url,
-    sem: Semaphore,
+    semaphore: Semaphore,
     retry: RetryPolicy,
 }
 
@@ -221,19 +221,19 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(opts: ClientOptions) -> Result<Self> {
-        let base = normalize_base_url(&opts.base_url)?;
+    pub fn new(options: ClientOptions) -> Result<Self> {
+        let base = normalize_base_url(&options.base_url)?;
         let api = Url::parse(&format!("{}/api/v4/", base.as_str().trim_end_matches('/'))).map_err(
             |e| ApiError::BadUrl {
-                url: opts.base_url.clone(),
+                url: options.base_url.clone(),
                 message: e.to_string(),
             },
         )?;
 
         let mut headers = HeaderMap::new();
-        let mut auth = HeaderValue::from_str(&format!("Bearer {}", opts.token.expose().trim()))
+        let mut auth = HeaderValue::from_str(&format!("Bearer {}", options.token.expose().trim()))
             .map_err(|_| ApiError::BadUrl {
-                url: opts.base_url.clone(),
+                url: options.base_url.clone(),
                 message: "the token contains characters that cannot be sent in a header".into(),
             })?;
         auth.set_sensitive(true);
@@ -243,9 +243,9 @@ impl Client {
         let mut builder = reqwest::Client::builder()
             .user_agent(concat!("gled/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
-            .timeout(opts.timeout)
+            .timeout(options.timeout)
             .connect_timeout(Duration::from_secs(15));
-        if let Some(path) = &opts.ca_file {
+        if let Some(path) = &options.ca_file {
             let pem = std::fs::read(path).map_err(|e| ApiError::CaFile {
                 path: path.display().to_string(),
                 message: e.to_string(),
@@ -257,12 +257,12 @@ impl Client {
                 })?;
             builder = builder.tls_certs_merge(certs);
         }
-        if opts.insecure {
+        if options.insecure {
             tracing::warn!("TLS certificate verification is DISABLED (tls.insecure=true)");
             builder = builder.tls_danger_accept_invalid_certs(true);
         }
         let http = builder.build().map_err(|e| ApiError::BadUrl {
-            url: opts.base_url.clone(),
+            url: options.base_url.clone(),
             message: format!("cannot build HTTP client: {e}"),
         })?;
         Ok(Self {
@@ -273,14 +273,14 @@ impl Client {
                 http,
                 base,
                 api,
-                sem: Semaphore::new(opts.concurrency.max(1)),
-                retry: opts.retry,
+                semaphore: Semaphore::new(options.concurrency.max(1)),
+                retry: options.retry,
             }),
         })
     }
 
     /// The last rate-limit headers seen, if GitLab sends them.
-    pub fn rate_limit(&self) -> Option<RateLimitInfo> {
+    pub fn rate_limit(&self) -> Option<RateLimit> {
         self.inner.rate_limit.lock().ok().and_then(|r| *r)
     }
 
@@ -294,8 +294,8 @@ impl Client {
         &self.inner.base
     }
 
-    fn url_for(&self, req: &Request) -> Result<Url> {
-        let mut url = match &req.target {
+    fn url_for(&self, request: &Request) -> Result<Url> {
+        let mut url = match &request.target {
             Target::Path(p) => self
                 .inner
                 .api
@@ -315,9 +315,9 @@ impl Client {
                 u.clone()
             }
         };
-        if !req.query.is_empty() {
+        if !request.query.is_empty() {
             let mut pairs = url.query_pairs_mut();
-            for (k, v) in &req.query {
+            for (k, v) in &request.query {
                 pairs.append_pair(k, v);
             }
         }
@@ -331,7 +331,7 @@ impl Client {
             return;
         };
         if let Ok(mut rl) = self.inner.rate_limit.lock() {
-            *rl = Some(RateLimitInfo {
+            *rl = Some(RateLimit {
                 limit,
                 remaining,
                 observed: get("ratelimit-observed").unwrap_or(limit.saturating_sub(remaining)),
@@ -381,7 +381,7 @@ impl Client {
         let asked = Instant::now();
         let permit = self
             .inner
-            .sem
+            .semaphore
             .acquire()
             .await
             .expect("semaphore is never closed");
@@ -396,9 +396,9 @@ impl Client {
     }
 
     /// Send a request with retries; returns the response or a typed error.
-    pub async fn send(&self, req: &Request) -> Result<ApiResponse> {
-        let url = self.url_for(req)?;
-        let method = req.method.clone();
+    pub async fn send(&self, request: &Request) -> Result<ApiResponse> {
+        let url = self.url_for(request)?;
+        let method = request.method.clone();
         let policy = &self.inner.retry;
         let mut attempt = 0;
         loop {
@@ -409,7 +409,7 @@ impl Client {
                 let started = Instant::now();
                 self.inner.requests.fetch_add(1, Ordering::Relaxed);
                 let mut rb = self.inner.http.request(method.clone(), url.clone());
-                if let Some(body) = &req.body {
+                if let Some(body) = &request.body {
                     rb = rb.json(body);
                 }
                 let res = rb.send().await;
@@ -536,21 +536,21 @@ impl Client {
     /// anything if the server reports a size above `max_bytes`; returns the bytes written.
     pub async fn download(
         &self,
-        req: &Request,
-        dest: &std::path::Path,
+        request: &Request,
+        destination: &std::path::Path,
         max_bytes: u64,
     ) -> Result<u64> {
-        let url = self.url_for(req)?;
-        let method = req.method.clone();
+        let url = self.url_for(request)?;
+        let method = request.method.clone();
         let err = |e| ApiError::transport(method.as_str(), url.as_str(), e);
         let io = |e: std::io::Error| ApiError::Decode {
             method: "GET".into(),
             url: url.to_string(),
-            message: format!("cannot write {}: {e}", dest.display()),
+            message: format!("cannot write {}: {e}", destination.display()),
         };
         let _permit = self
             .inner
-            .sem
+            .semaphore
             .acquire()
             .await
             .expect("semaphore is never closed");
@@ -580,10 +580,10 @@ impl Client {
                 message: format!("larger than the {max_bytes} byte limit"),
             });
         }
-        if let Some(dir) = dest.parent() {
+        if let Some(dir) = destination.parent() {
             tokio::fs::create_dir_all(dir).await.map_err(io)?;
         }
-        let tmp = dest.with_extension("part");
+        let tmp = destination.with_extension("part");
         let mut file = tokio::fs::File::create(&tmp).await.map_err(io)?;
         let mut written = 0u64;
         while let Some(chunk) = resp.chunk().await.map_err(err)? {
@@ -605,13 +605,13 @@ impl Client {
             .await
             .map_err(io)?;
         drop(file);
-        tokio::fs::rename(&tmp, dest).await.map_err(io)?;
+        tokio::fs::rename(&tmp, destination).await.map_err(io)?;
         Ok(written)
     }
 
     /// GET a plain-text body (e.g. a job log); invalid UTF-8 is replaced.
-    pub async fn get_text(&self, req: &Request) -> Result<String> {
-        let url = self.url_for(req)?;
+    pub async fn get_text(&self, request: &Request) -> Result<String> {
+        let url = self.url_for(request)?;
         let _permit = self.permit(&Method::GET, &url).await;
         self.inner.requests.fetch_add(1, Ordering::Relaxed);
         let started = Instant::now();
@@ -649,14 +649,14 @@ impl Client {
     }
 
     /// GET and deserialize.
-    pub async fn get_json<T: DeserializeOwned>(&self, req: Request) -> Result<T> {
-        let method = req.method.clone();
-        self.send(&req).await?.into_json(&method)
+    pub async fn get_json<T: DeserializeOwned>(&self, request: Request) -> Result<T> {
+        let method = request.method.clone();
+        self.send(&request).await?.into_json(&method)
     }
 
     /// Iterate over a paginated list endpoint.
-    pub fn pager(&self, req: Request) -> Pager {
-        Pager::new(self.clone(), req)
+    pub fn pager(&self, request: Request) -> Pager {
+        Pager::new(self.clone(), request)
     }
 }
 
@@ -676,8 +676,8 @@ mod tests {
 
     #[test]
     fn encodes_paths() {
-        assert_eq!(enc("acme/back end/api"), "acme%2Fback%20end%2Fapi");
-        assert_eq!(enc("a-b_c.d~e"), "a-b_c.d~e");
+        assert_eq!(encode("acme/back end/api"), "acme%2Fback%20end%2Fapi");
+        assert_eq!(encode("a-b_c.d~e"), "a-b_c.d~e");
     }
 
     #[test]
@@ -702,7 +702,7 @@ mod tests {
     fn builds_urls_relative_to_api_root() {
         let c = Client::new(ClientOptions::new("https://host/gitlab", Secret::new("t"))).unwrap();
         let u = c
-            .url_for(&Request::get(format!("projects/{}", enc("a/b"))).query("x", "1 2"))
+            .url_for(&Request::get(format!("projects/{}", encode("a/b"))).query("x", "1 2"))
             .unwrap();
         assert_eq!(
             u.as_str(),

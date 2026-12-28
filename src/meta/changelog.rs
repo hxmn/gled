@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn unreleased_detection() {
+    fn unreleased_content_is_detected() {
         assert!(!unreleased_has_content(SAMPLE));
         let dirty = SAMPLE.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- x\n");
         assert!(unreleased_has_content(&dirty));
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn full_strips_link_refs() {
+    fn full_changelog_has_no_link_references() {
         let f = full(SAMPLE);
         assert!(!f.contains("https://example.com"));
         assert!(f.ends_with("- First."));

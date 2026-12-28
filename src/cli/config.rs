@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result};
 use clap::Subcommand;
 use serde_json::json;
 
-use super::Ctx;
+use super::CommandContext;
 use crate::config::global::GlobalFile;
 use crate::config::registry::{self, Scope};
 use crate::config::{Config, Source, validate_for_set};
@@ -13,7 +13,7 @@ use crate::output::table;
 use crate::workspace::Kind;
 
 #[derive(Debug, Subcommand)]
-pub enum ConfigCmd {
+pub enum ConfigCommand {
     /// Show configured values (with --all: every key, including defaults)
     List {
         /// Include keys that are not set anywhere
@@ -39,32 +39,32 @@ pub enum ConfigCmd {
     },
 }
 
-pub fn run(ctx: &Ctx, cmd: ConfigCmd) -> Result<Exit> {
-    match cmd {
-        ConfigCmd::List { all } => list(ctx, all),
-        ConfigCmd::Get { key } => get(ctx, &key),
-        ConfigCmd::Set { key, value, global } => set(ctx, &key, &value, global),
-        ConfigCmd::Unset { key, global } => unset(ctx, &key, global),
+pub fn run(cx: &CommandContext, command: ConfigCommand) -> Result<Exit> {
+    match command {
+        ConfigCommand::List { all } => list(cx, all),
+        ConfigCommand::Get { key } => get(cx, &key),
+        ConfigCommand::Set { key, value, global } => set(cx, &key, &value, global),
+        ConfigCommand::Unset { key, global } => unset(cx, &key, global),
     }
 }
 
-fn load(ctx: &Ctx) -> Result<Config> {
-    let chain = ctx.chain()?;
+fn load(cx: &CommandContext) -> Result<Config> {
+    let chain = cx.chain()?;
     Ok(Config::load(chain.as_ref())?)
 }
 
-fn list(ctx: &Ctx, all: bool) -> Result<Exit> {
-    let cfg = load(ctx)?;
+fn list(cx: &CommandContext, all: bool) -> Result<Exit> {
+    let cfg = load(cx)?;
     let rows: Vec<_> = cfg
         .all()
         .filter(|r| all || r.source != Source::Default)
         .collect();
-    if ctx.out.json {
-        ctx.out.json(&rows)?;
+    if cx.out.json {
+        cx.out.json(&rows)?;
         return Ok(Exit::Ok);
     }
     if rows.is_empty() {
-        ctx.out
+        cx.out
             .text("No values set; everything uses defaults (see `gled config list --all`).")?;
         return Ok(Exit::Ok);
     }
@@ -78,7 +78,7 @@ fn list(ctx: &Ctx, all: bool) -> Result<Exit> {
             ]
         })
         .collect();
-    ctx.out.text(&table(&["KEY", "VALUE", "SOURCE"], &body))?;
+    cx.out.text(&table(&["KEY", "VALUE", "SOURCE"], &body))?;
     Ok(Exit::Ok)
 }
 
@@ -90,27 +90,27 @@ fn unknown_key(key: &str) -> ExitError {
     ExitError::usage(msg)
 }
 
-fn get(ctx: &Ctx, key: &str) -> Result<Exit> {
+fn get(cx: &CommandContext, key: &str) -> Result<Exit> {
     if registry::get(key).is_none() {
         return Err(unknown_key(key).into());
     }
-    let cfg = load(ctx)?;
+    let cfg = load(cx)?;
     let r = cfg.get(key).expect("registered keys are always resolved");
-    if ctx.out.json {
-        ctx.out.json(r)?;
+    if cx.out.json {
+        cx.out.json(r)?;
         return Ok(Exit::Ok);
     }
     match &r.value {
         Some(v) => {
-            ctx.out.text(v)?;
+            cx.out.text(v)?;
             Ok(Exit::Ok)
         }
         None => Err(ExitError::new(Exit::Error, format!("{key} is not set")).into()),
     }
 }
 
-fn set(ctx: &Ctx, key: &str, raw: &str, global: bool) -> Result<Exit> {
-    let (def, value) = validate_for_set(key, raw, &ctx.cwd).map_err(ExitError::usage)?;
+fn set(cx: &CommandContext, key: &str, raw: &str, global: bool) -> Result<Exit> {
+    let (def, value) = validate_for_set(key, raw, &cx.current_dir).map_err(ExitError::usage)?;
     let target = if global {
         if def.scope == Scope::Project {
             return Err(ExitError::usage(format!(
@@ -119,11 +119,11 @@ fn set(ctx: &Ctx, key: &str, raw: &str, global: bool) -> Result<Exit> {
             .into());
         }
         let mut file = GlobalFile::load_default()?;
-        file.set(key, &value, def.ty);
+        file.set(key, &value, def.value_type);
         file.save()?;
         file.path.display().to_string()
     } else {
-        let chain = ctx.require_chain()?;
+        let chain = cx.require_chain()?;
         let ws = &chain.current;
         if def.scope == Scope::Project && ws.kind != Kind::Project {
             return Err(ExitError::usage(format!(
@@ -134,7 +134,7 @@ fn set(ctx: &Ctx, key: &str, raw: &str, global: bool) -> Result<Exit> {
             .into());
         }
         ws.store()?
-            .config_set(key, &value)
+            .set_config(key, &value)
             .with_context(|| format!("cannot save {key}"))?;
         ws.root.display().to_string()
     };
@@ -146,16 +146,16 @@ fn set(ctx: &Ctx, key: &str, raw: &str, global: bool) -> Result<Exit> {
     if def.name == "tls.insecure" && value == "true" {
         tracing::warn!("TLS certificate verification is now disabled for this scope");
     }
-    if ctx.out.json {
-        ctx.out
+    if cx.out.json {
+        cx.out
             .json(&json!({"key": key, "value": value, "target": target}))?;
     } else {
-        ctx.out.text(&format!("{key} = {value}  ({target})"))?;
+        cx.out.text(&format!("{key} = {value}  ({target})"))?;
     }
     Ok(Exit::Ok)
 }
 
-fn unset(ctx: &Ctx, key: &str, global: bool) -> Result<Exit> {
+fn unset(cx: &CommandContext, key: &str, global: bool) -> Result<Exit> {
     if registry::get(key).is_none() {
         return Err(unknown_key(key).into());
     }
@@ -167,17 +167,17 @@ fn unset(ctx: &Ctx, key: &str, global: bool) -> Result<Exit> {
         }
         (removed, file.path.display().to_string())
     } else {
-        let chain = ctx.require_chain()?;
-        let removed = chain.current.store()?.config_unset(key)?;
+        let chain = cx.require_chain()?;
+        let removed = chain.current.store()?.unset_config(key)?;
         (removed, chain.current.root.display().to_string())
     };
-    if ctx.out.json {
-        ctx.out
+    if cx.out.json {
+        cx.out
             .json(&json!({"key": key, "removed": removed, "target": target}))?;
     } else if removed {
-        ctx.out.text(&format!("Removed {key} ({target})"))?;
+        cx.out.text(&format!("Removed {key} ({target})"))?;
     } else {
-        ctx.out.text(&format!("{key} was not set ({target})"))?;
+        cx.out.text(&format!("{key} was not set ({target})"))?;
     }
     Ok(Exit::Ok)
 }

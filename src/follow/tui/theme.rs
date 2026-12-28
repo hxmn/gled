@@ -37,15 +37,15 @@ pub fn utf8_locale() -> bool {
 }
 
 impl Theme {
-    pub fn glyph(&self, e: &FollowEvent) -> &'static str {
-        let (u, a) = match e.state {
+    pub fn glyph(&self, event: &FollowEvent) -> &'static str {
+        let (u, a) = match event.state {
             State::Ok => ("✓", "+"),
             State::Failed => ("✗", "x"),
-            State::Running if e.kind == Kind::Pipeline => ("◐", ">"),
+            State::Running if event.kind == Kind::Pipeline => ("◐", ">"),
             State::Running => ("▶", ">"),
             State::Pending => ("◌", "."),
             State::Canceled => ("⊘", "-"),
-            State::Info => match e.kind {
+            State::Info => match event.kind {
                 Kind::Comment => ("»", "\""),
                 Kind::Push => ("↑", "^"),
                 Kind::Deploy => ("⇪", "D"),
@@ -57,8 +57,8 @@ impl Theme {
     }
 
     /// The glyph of a CI state (job tabs, popups).
-    pub fn state_glyph(&self, s: State) -> &'static str {
-        let (u, a) = match s {
+    pub fn state_glyph(&self, state: State) -> &'static str {
+        let (u, a) = match state {
             State::Ok => ("✓", "+"),
             State::Failed => ("✗", "x"),
             State::Running => ("▶", ">"),
@@ -70,11 +70,11 @@ impl Theme {
     }
 
     /// Unicode key and arrow symbols, or ASCII words.
-    pub fn sym(&self, s: &str) -> String {
+    pub fn symbol(&self, text: &str) -> String {
         if !self.ascii {
-            return s.to_string();
+            return text.to_string();
         }
-        s.replace('␣', "Space")
+        text.replace('␣', "Space")
             .replace('⏎', "Enter")
             .replace("↑↓", "j/k")
             .replace('⇡', "^")
@@ -106,39 +106,39 @@ impl Theme {
         }
     }
 
-    fn fg(&self, c: Color) -> Style {
+    fn foreground(&self, color: Color) -> Style {
         if self.color {
-            Style::new().fg(c)
+            Style::new().fg(color)
         } else {
             Style::new()
         }
     }
 
-    pub fn state(&self, s: State) -> Style {
-        match s {
+    pub fn state(&self, state: State) -> Style {
+        match state {
             State::Failed if !self.color => Style::new().add_modifier(Modifier::BOLD),
-            State::Failed => self.fg(Color::Red),
-            State::Ok => self.fg(Color::Green),
-            State::Running | State::Pending => self.fg(Color::Yellow),
+            State::Failed => self.foreground(Color::Red),
+            State::Ok => self.foreground(Color::Green),
+            State::Running | State::Pending => self.foreground(Color::Yellow),
             State::Canceled => self.dim(),
             State::Info => Style::new(),
         }
     }
 
-    pub fn kind(&self, k: Kind) -> Style {
-        match k {
-            Kind::Mr => self.fg(Color::Magenta),
-            Kind::Issue => self.fg(Color::Blue),
-            Kind::Comment => self.fg(Color::Cyan),
+    pub fn kind(&self, kind: Kind) -> Style {
+        match kind {
+            Kind::Mr => self.foreground(Color::Magenta),
+            Kind::Issue => self.foreground(Color::Blue),
+            Kind::Comment => self.foreground(Color::Cyan),
             Kind::Push => self.dim(),
             _ => Style::new(),
         }
     }
 
     /// The style of a whole row: CI rows by state, others by kind.
-    pub fn row(&self, e: &FollowEvent) -> Style {
-        match e.state {
-            State::Info => self.kind(e.kind),
+    pub fn row(&self, event: &FollowEvent) -> Style {
+        match event.state {
+            State::Info => self.kind(event.kind),
             s => self.state(s),
         }
     }

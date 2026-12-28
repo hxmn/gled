@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use serde_json::json;
 
-use super::Ctx;
+use super::CommandContext;
 use crate::doc::{self, Document, Kind};
 use crate::exit::{Exit, ExitError};
 use crate::files::write_atomic;
@@ -17,8 +17,8 @@ pub struct NewArgs {
     pub target: Option<String>,
 }
 
-pub fn run(ctx: &Ctx, kind: Kind, args: NewArgs) -> Result<Exit> {
-    let chain = ctx.require_chain()?;
+pub fn run(cx: &CommandContext, kind: Kind, args: NewArgs) -> Result<Exit> {
+    let chain = cx.require_chain()?;
     let ws = &chain.current;
     if ws.kind != WsKind::Project {
         return Err(ExitError::usage(format!(
@@ -68,14 +68,14 @@ pub fn run(ctx: &Ctx, kind: Kind, args: NewArgs) -> Result<Exit> {
         return Err(ExitError::usage(format!("{} already exists", rel.display())).into());
     }
     write_atomic(&path, &doc::render(&d))?;
-    if ctx.out.json {
-        ctx.out.json(&json!({"path": rel}))?;
+    if cx.out.json {
+        cx.out.json(&json!({"path": rel}))?;
     } else {
         let what = match kind {
             Kind::Mr => "merge request",
             Kind::Issue => "issue",
         };
-        ctx.out.text(&format!(
+        cx.out.text(&format!(
             "Created {}: fill in the {what}, then `gled push` creates it on GitLab",
             rel.display()
         ))?;

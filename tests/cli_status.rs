@@ -1,6 +1,6 @@
 //! `gled status`, `gled diff`, `gled restore` and merge-on-pull conflicts (PLAN-0008).
 
-mod common;
+mod harness;
 
 use std::path::PathBuf;
 
@@ -11,18 +11,21 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const MR1: &str = "mrs/active/1-add-login-page.md";
 const ISSUE1: &str = "issues/open/1-crash-on-start.md";
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
     server: MockServer,
 }
 
-impl T {
+impl Harness {
     async fn new() -> Self {
         let server = MockServer::start().await;
-        common::mount_fixtures(&server).await;
+        harness::mount_fixtures(&server).await;
         let tmp = tempfile::tempdir().unwrap();
-        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
-        let t = Self { tmp, server };
+        harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        let t = Self {
+            tempdir: tmp,
+            server,
+        };
         let out = t.gled().arg("pull").output().unwrap();
         assert!(
             out.status.success(),
@@ -31,21 +34,21 @@ impl T {
         );
         t
     }
-    fn ws(&self) -> PathBuf {
-        self.tmp.path().join("web")
+    fn workspace(&self) -> PathBuf {
+        self.tempdir.path().join("web")
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
-        c.arg("-C").arg(self.ws()).arg("--no-input");
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
+        c.arg("-C").arg(self.workspace()).arg("--no-input");
         c
     }
-    fn read(&self, rel: &str) -> String {
-        std::fs::read_to_string(self.ws().join(rel)).unwrap()
+    fn read(&self, relative: &str) -> String {
+        std::fs::read_to_string(self.workspace().join(relative)).unwrap()
     }
-    fn edit(&self, rel: &str, from: &str, to: &str) {
-        let text = self.read(rel);
-        assert!(text.contains(from), "{rel} does not contain {from:?}");
-        std::fs::write(self.ws().join(rel), text.replacen(from, to, 1)).unwrap();
+    fn edit(&self, relative: &str, from: &str, to: &str) {
+        let text = self.read(relative);
+        assert!(text.contains(from), "{relative} does not contain {from:?}");
+        std::fs::write(self.workspace().join(relative), text.replacen(from, to, 1)).unwrap();
     }
     fn json(&self, args: &[&str]) -> (Option<i32>, Value) {
         let out = self.gled().arg("--json").args(args).output().unwrap();
@@ -60,7 +63,7 @@ impl T {
     }
     async fn remote_mr1(&self, edit: impl Fn(&mut Value)) {
         let mut mrs: Vec<Value> =
-            serde_json::from_value(common::fixture("merge_requests.json")).unwrap();
+            serde_json::from_value(harness::fixture("merge_requests.json")).unwrap();
         for m in mrs.iter_mut().filter(|m| m["iid"] == 1) {
             edit(m);
             m["updated_at"] = "2026-10-22T10:00:00.000Z".into();
@@ -90,7 +93,7 @@ fn entries(status: &Value) -> Vec<(String, String)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_lists_local_changes() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.gled()
         .args(["status", "--offline"])
         .assert()
@@ -117,9 +120,9 @@ async fn status_lists_local_changes() {
         "<!-- gled:note id=3 author=root -->\nShould this be async? (edited)",
     );
     t.edit(ISSUE1, "title: Crash on start", "title: lables: oops");
-    std::fs::write(t.ws().join("wiki/home.md"), "# Welcome!\n").unwrap();
-    std::fs::remove_file(t.ws().join("wiki/docs/setup.md")).unwrap();
-    std::fs::write(t.ws().join("wiki/new-page.md"), "hi\n").unwrap();
+    std::fs::write(t.workspace().join("wiki/home.md"), "# Welcome!\n").unwrap();
+    std::fs::remove_file(t.workspace().join("wiki/docs/setup.md")).unwrap();
+    std::fs::write(t.workspace().join("wiki/new-page.md"), "hi\n").unwrap();
     t.gled()
         .args(["issue", "new", "Broken link"])
         .assert()
@@ -194,7 +197,7 @@ async fn status_lists_local_changes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn non_overlapping_edits_merge_cleanly() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.edit(
         MR1,
         "labels: [frontend, priority::high]",
@@ -235,7 +238,7 @@ async fn non_overlapping_edits_merge_cleanly() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn overlapping_edits_conflict() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.edit(
         MR1,
         "title: Add login page",
@@ -279,7 +282,7 @@ async fn overlapping_edits_conflict() {
     let mut d = resolved.clone();
     d.conflicts = None;
     d.description = "Implements the REMOTE login page.\n\n- [ ] form\n- [ ] validation".into();
-    std::fs::write(t.ws().join(MR1), gled::doc::render(&d)).unwrap();
+    std::fs::write(t.workspace().join(MR1), gled::doc::render(&d)).unwrap();
     let (code, status) = t.json(&["status", "--offline", "--exit-code"]);
     assert_eq!(code, Some(1), "{status:#}");
     assert_eq!(status[0]["local"][0]["code"], "M");
@@ -287,7 +290,7 @@ async fn overlapping_edits_conflict() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_files_are_left_alone_by_pull() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.edit(MR1, "title: Add login page", "title: [unclosed");
     let before = t.read(MR1);
     t.remote_mr1(|m| m["title"] = "Changed remotely".into())
@@ -305,8 +308,8 @@ async fn invalid_files_are_left_alone_by_pull() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_reports_remote_changes() {
-    let t = T::new().await;
-    let mrs: Vec<Value> = serde_json::from_value(common::fixture("merge_requests.json")).unwrap();
+    let t = Harness::new().await;
+    let mrs: Vec<Value> = serde_json::from_value(harness::fixture("merge_requests.json")).unwrap();
     let mut listed: Vec<Value> = mrs
         .iter()
         .filter(|m| m["iid"] == 1 || m["iid"] == 2)

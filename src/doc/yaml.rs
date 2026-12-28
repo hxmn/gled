@@ -8,8 +8,8 @@ const KEYWORDS: &[&str] = &[
     "-.inf", "+.inf",
 ];
 
-fn looks_numeric(s: &str) -> bool {
-    let t = s.trim_start_matches(['+', '-']);
+fn looks_numeric(text: &str) -> bool {
+    let t = text.trim_start_matches(['+', '-']);
     !t.is_empty()
         && (t.parse::<f64>().is_ok()
             || t.starts_with("0x")
@@ -18,39 +18,39 @@ fn looks_numeric(s: &str) -> bool {
                 .all(|c| c.is_ascii_digit() || c == '_' || c == '.' || c == ':'))
 }
 
-/// Whether `s` can be written as a plain scalar. `flow` = inside `[...]`.
-pub fn is_plain_safe(s: &str, flow: bool) -> bool {
-    if s.is_empty() || s != s.trim() || s.contains('\n') || s.contains('\t') {
+/// Whether `text` can be written as a plain scalar. `flow` = inside `[...]`.
+pub fn is_plain_safe(text: &str, flow: bool) -> bool {
+    if text.is_empty() || text != text.trim() || text.contains('\n') || text.contains('\t') {
         return false;
     }
-    if KEYWORDS.contains(&s.to_lowercase().as_str()) || looks_numeric(s) {
+    if KEYWORDS.contains(&text.to_lowercase().as_str()) || looks_numeric(text) {
         return false;
     }
-    let first = s.chars().next().unwrap_or(' ');
+    let first = text.chars().next().unwrap_or(' ');
     if "-?:,[]{}#&*!|>'\"%@`".contains(first) {
         return false;
     }
-    if s.contains(": ") || s.ends_with(':') || s.contains(" #") {
+    if text.contains(": ") || text.ends_with(':') || text.contains(" #") {
         return false;
     }
-    if flow && s.chars().any(|c| ",[]{}".contains(c)) {
+    if flow && text.chars().any(|c| ",[]{}".contains(c)) {
         return false;
     }
-    s.chars().all(|c| !c.is_control())
+    text.chars().all(|c| !c.is_control())
 }
 
 /// A string as a YAML scalar: plain when safe, otherwise double-quoted (JSON escapes are valid
 /// YAML double-quoted escapes).
-pub fn scalar(s: &str, flow: bool) -> String {
-    if is_plain_safe(s, flow) {
-        s.to_string()
+pub fn scalar(text: &str, flow: bool) -> String {
+    if is_plain_safe(text, flow) {
+        text.to_string()
     } else {
-        serde_json::to_string(s).expect("strings always serialize")
+        serde_json::to_string(text).expect("strings always serialize")
     }
 }
 
-pub fn opt_scalar(s: Option<&str>) -> String {
-    s.map_or_else(|| "null".to_string(), |s| scalar(s, false))
+pub fn optional_scalar(text: Option<&str>) -> String {
+    text.map_or_else(|| "null".to_string(), |s| scalar(s, false))
 }
 
 /// `[a, "b c"]`.
@@ -60,8 +60,8 @@ pub fn flow_list<S: AsRef<str>>(items: &[S]) -> String {
 }
 
 /// Render a JSON value as YAML in flow style (single line).
-pub fn flow_value(v: &Value) -> String {
-    match v {
+pub fn flow_value(value: &Value) -> String {
+    match value {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
@@ -81,10 +81,10 @@ pub fn flow_value(v: &Value) -> String {
 }
 
 /// Render an object as an indented block mapping (nested objects inline in flow style).
-pub fn block_map(v: &Value, indent: usize) -> String {
+pub fn block_map(value: &Value, indent: usize) -> String {
     let pad = " ".repeat(indent);
     let mut out = String::new();
-    if let Value::Object(o) = v {
+    if let Value::Object(o) = value {
         for (k, val) in o {
             let rendered = match val {
                 Value::String(s) => scalar(s, false),
@@ -97,8 +97,8 @@ pub fn block_map(v: &Value, indent: usize) -> String {
 }
 
 /// A serde-saphyr error as `(line, column, message)` (1-based), if it carries a location.
-pub fn error_location(err: &str) -> (Option<usize>, Option<usize>, String) {
-    let first = err.lines().next().unwrap_or(err).trim();
+pub fn error_location(message: &str) -> (Option<usize>, Option<usize>, String) {
+    let first = message.lines().next().unwrap_or(message).trim();
     let first = first.strip_prefix("error: ").unwrap_or(first);
     if let Some(rest) = first.strip_prefix("line ")
         && let Some((line, rest)) = rest.split_once(" column ")
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quoting() {
+    fn ambiguous_scalars_are_quoted() {
         assert_eq!(scalar("Add login page", false), "Add login page");
         assert_eq!(scalar("Fix: crash", false), "\"Fix: crash\"");
         assert_eq!(scalar("yes", false), "\"yes\"");
@@ -133,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn error_locations() {
+    fn yaml_errors_are_split_into_line_column_and_message() {
         let (l, c, m) =
             error_location("error: line 3 column 1: unknown field `lables`\n --> <input>:3:1");
         assert_eq!(

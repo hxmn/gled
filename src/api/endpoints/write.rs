@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::api::{Request, enc};
+use crate::api::{Request, encode};
 
 /// `merge_requests` or `issues`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,35 +38,35 @@ impl Owner {
 
 /// <https://docs.gitlab.com/api/merge_requests/#retrieve-a-merge-request> /
 /// <https://docs.gitlab.com/api/issues/#retrieve-a-project-issue>
-pub fn get_item(pid: u64, kind: Noteable, iid: i64) -> Request {
-    Request::get(format!("projects/{pid}/{}/{iid}", kind.path()))
+pub fn get_item(project_id: u64, kind: Noteable, iid: i64) -> Request {
+    Request::get(format!("projects/{project_id}/{}/{iid}", kind.path()))
 }
 
 /// <https://docs.gitlab.com/api/merge_requests/#update-a-merge-request> /
 /// <https://docs.gitlab.com/api/issues/#edit-an-issue>
-pub fn update_item(pid: u64, kind: Noteable, iid: i64, body: Value) -> Request {
-    Request::put(format!("projects/{pid}/{}/{iid}", kind.path())).json(body)
+pub fn update_item(project_id: u64, kind: Noteable, iid: i64, body: Value) -> Request {
+    Request::put(format!("projects/{project_id}/{}/{iid}", kind.path())).json(body)
 }
 
 /// <https://docs.gitlab.com/api/merge_requests/#create-mr> /
 /// <https://docs.gitlab.com/api/issues/#new-issue>
-pub fn create_item(pid: u64, kind: Noteable, body: Value) -> Request {
-    Request::post(format!("projects/{pid}/{}", kind.path())).json(body)
+pub fn create_item(project_id: u64, kind: Noteable, body: Value) -> Request {
+    Request::post(format!("projects/{project_id}/{}", kind.path())).json(body)
 }
 
 /// New top-level comment. <https://docs.gitlab.com/api/notes/#create-new-merge-request-note>
-pub fn create_note(pid: u64, kind: Noteable, iid: i64, body: &str) -> Request {
-    Request::post(format!("projects/{pid}/{}/{iid}/notes", kind.path()))
+pub fn create_note(project_id: u64, kind: Noteable, iid: i64, body: &str) -> Request {
+    Request::post(format!("projects/{project_id}/{}/{iid}/notes", kind.path()))
         .json(serde_json::json!({ "body": body }))
 }
 
 /// Reply to a thread.
 /// <https://docs.gitlab.com/api/discussions/#add-note-to-existing-merge-request-thread>
-pub fn reply(pid: u64, kind: Noteable, iid: i64, discussion: &str, body: &str) -> Request {
+pub fn reply(project_id: u64, kind: Noteable, iid: i64, discussion: &str, body: &str) -> Request {
     Request::post(format!(
-        "projects/{pid}/{}/{iid}/discussions/{}/notes",
+        "projects/{project_id}/{}/{iid}/discussions/{}/notes",
         kind.path(),
-        enc(discussion)
+        encode(discussion)
     ))
     .json(serde_json::json!({ "body": body }))
 }
@@ -74,7 +74,7 @@ pub fn reply(pid: u64, kind: Noteable, iid: i64, discussion: &str, body: &str) -
 /// Edit a note in a thread.
 /// <https://docs.gitlab.com/api/discussions/#modify-an-existing-merge-request-thread-note>
 pub fn edit_note(
-    pid: u64,
+    project_id: u64,
     kind: Noteable,
     iid: i64,
     discussion: &str,
@@ -82,53 +82,56 @@ pub fn edit_note(
     body: &str,
 ) -> Request {
     Request::put(format!(
-        "projects/{pid}/{}/{iid}/discussions/{}/notes/{note}",
+        "projects/{project_id}/{}/{iid}/discussions/{}/notes/{note}",
         kind.path(),
-        enc(discussion)
+        encode(discussion)
     ))
     .json(serde_json::json!({ "body": body }))
 }
 
 /// <https://docs.gitlab.com/api/discussions/#list-project-merge-request-discussion-items>
-pub fn discussions(pid: u64, kind: Noteable, iid: i64) -> Request {
-    Request::get(format!("projects/{pid}/{}/{iid}/discussions", kind.path()))
+pub fn discussions(project_id: u64, kind: Noteable, iid: i64) -> Request {
+    Request::get(format!(
+        "projects/{project_id}/{}/{iid}/discussions",
+        kind.path()
+    ))
 }
 
 /// <https://docs.gitlab.com/api/discussions/#resolve-a-merge-request-thread>
-pub fn resolve(pid: u64, iid: i64, discussion: &str, resolved: bool) -> Request {
+pub fn resolve(project_id: u64, iid: i64, discussion: &str, resolved: bool) -> Request {
     Request::put(format!(
-        "projects/{pid}/merge_requests/{iid}/discussions/{}",
-        enc(discussion)
+        "projects/{project_id}/merge_requests/{iid}/discussions/{}",
+        encode(discussion)
     ))
     .query("resolved", resolved)
 }
 
 /// Merge, guarded by the head `sha` (409 if the branch moved).
 /// <https://docs.gitlab.com/api/merge_requests/#merge-a-merge-request>
-pub fn merge(pid: u64, iid: i64, body: Value) -> Request {
-    Request::put(format!("projects/{pid}/merge_requests/{iid}/merge")).json(body)
+pub fn merge(project_id: u64, iid: i64, body: Value) -> Request {
+    Request::put(format!("projects/{project_id}/merge_requests/{iid}/merge")).json(body)
 }
 
 /// <https://docs.gitlab.com/api/wikis/#retrieve-a-wiki-page>
-pub fn wiki_get(pid: u64, slug: &str) -> Request {
-    Request::get(format!("projects/{pid}/wikis/{}", enc(slug)))
+pub fn wiki_get(project_id: u64, slug: &str) -> Request {
+    Request::get(format!("projects/{project_id}/wikis/{}", encode(slug)))
 }
 
 /// <https://docs.gitlab.com/api/wikis/#create-a-new-wiki-page>
-pub fn wiki_create(pid: u64, title: &str, format: &str, content: &str) -> Request {
-    Request::post(format!("projects/{pid}/wikis"))
+pub fn wiki_create(project_id: u64, title: &str, format: &str, content: &str) -> Request {
+    Request::post(format!("projects/{project_id}/wikis"))
         .json(serde_json::json!({ "title": title, "format": format, "content": content }))
 }
 
 /// <https://docs.gitlab.com/api/wikis/#update-an-existing-wiki-page>
-pub fn wiki_update(pid: u64, slug: &str, content: &str) -> Request {
-    Request::put(format!("projects/{pid}/wikis/{}", enc(slug)))
+pub fn wiki_update(project_id: u64, slug: &str, content: &str) -> Request {
+    Request::put(format!("projects/{project_id}/wikis/{}", encode(slug)))
         .json(serde_json::json!({ "content": content }))
 }
 
 /// <https://docs.gitlab.com/api/wikis/#delete-a-wiki-page>
-pub fn wiki_delete(pid: u64, slug: &str) -> Request {
-    Request::delete(format!("projects/{pid}/wikis/{}", enc(slug)))
+pub fn wiki_delete(project_id: u64, slug: &str) -> Request {
+    Request::delete(format!("projects/{project_id}/wikis/{}", encode(slug)))
 }
 
 /// <https://docs.gitlab.com/api/labels/#create-a-new-label> /
@@ -188,21 +191,21 @@ pub fn user_by_username(username: &str) -> Request {
 }
 
 /// All jobs of a project, newest first (keyset). <https://docs.gitlab.com/api/jobs/#list-project-jobs>
-pub fn project_jobs(pid: u64) -> Request {
-    Request::get(format!("projects/{pid}/jobs"))
+pub fn project_jobs(project_id: u64) -> Request {
+    Request::get(format!("projects/{project_id}/jobs"))
         .query("pagination", "keyset")
         .query("order_by", "id")
         .query("sort", "desc")
 }
 
 /// Delete a job's artifacts (keeps the log). <https://docs.gitlab.com/api/job_artifacts/#delete-job-artifacts>
-pub fn delete_job_artifacts(pid: u64, job_id: i64) -> Request {
-    Request::delete(format!("projects/{pid}/jobs/{job_id}/artifacts"))
+pub fn delete_job_artifacts(project_id: u64, job_id: i64) -> Request {
+    Request::delete(format!("projects/{project_id}/jobs/{job_id}/artifacts"))
 }
 
 /// <https://docs.gitlab.com/api/packages/#delete-a-project-package>
-pub fn delete_package(pid: u64, package_id: i64) -> Request {
-    Request::delete(format!("projects/{pid}/packages/{package_id}"))
+pub fn delete_package(project_id: u64, package_id: i64) -> Request {
+    Request::delete(format!("projects/{project_id}/packages/{package_id}"))
 }
 
 /// <https://docs.gitlab.com/api/packages/#for-a-project>
@@ -210,12 +213,12 @@ pub fn delete_package(pid: u64, package_id: i64) -> Request {
 /// Without `status`, GitLab returns only `default`, `deprecated` and `error` packages; versionless
 /// packages need `include_versionless=true`.
 pub fn packages(
-    pid: u64,
+    project_id: u64,
     package_type: Option<&str>,
     status: Option<&str>,
     include_versionless: bool,
 ) -> Request {
-    let mut r = Request::get(format!("projects/{pid}/packages"))
+    let mut r = Request::get(format!("projects/{project_id}/packages"))
         .query("order_by", "created_at")
         .query("sort", "desc");
     if let Some(t) = package_type {

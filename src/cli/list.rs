@@ -4,13 +4,13 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::Value;
 
-use super::Ctx;
+use super::CommandContext;
 use super::sql::{self, Format};
 use crate::auth;
 use crate::config::Config;
 use crate::config::registry::{parse_duration, parse_size};
 use crate::exit::{Exit, ExitError};
-use crate::list::{self, Filters, Query, Res, remote};
+use crate::list::{self, Filters, Query, Resource, remote};
 use crate::report::{Table, query};
 use crate::session;
 use crate::store::Store;
@@ -20,14 +20,14 @@ use crate::workspace::{self, Kind, Workspace};
 pub struct ListArgs {
     /// What to list (omit it to see every resource with its row count)
     #[arg(value_enum)]
-    pub resource: Option<Res>,
+    pub resource: Option<Resource>,
     #[command(flatten)]
-    pub opts: ListOpts,
+    pub options: ListOptions,
 }
 
 /// Filters, sorting and output for one resource (shared with `mr|issue|pipeline list`).
 #[derive(Debug, Clone, Args)]
-pub struct ListOpts {
+pub struct ListOptions {
     /// State: opened, closed, merged, locked, active, … or `all` (MRs/issues default: opened)
     #[arg(long, help_heading = "Filters")]
     pub state: Option<String>,
@@ -101,8 +101,8 @@ pub struct ListOpts {
     pub remote_max: usize,
 }
 
-fn cutoff(flag: &str, s: &Option<String>) -> Result<Option<jiff::Timestamp>> {
-    let Some(s) = s else { return Ok(None) };
+fn cutoff(flag: &str, since: &Option<String>) -> Result<Option<jiff::Timestamp>> {
+    let Some(s) = since else { return Ok(None) };
     let d = parse_duration(s).map_err(|e| ExitError::usage(format!("--{flag}: {e}")))?;
     let d = jiff::SignedDuration::try_from(d)
         .map_err(|e| ExitError::usage(format!("--{flag}: {e}")))?;
@@ -113,13 +113,13 @@ fn cutoff(flag: &str, s: &Option<String>) -> Result<Option<jiff::Timestamp>> {
     ))
 }
 
-fn size(flag: &str, s: &Option<String>) -> Result<Option<u64>> {
-    s.as_deref()
+fn size(flag: &str, size: &Option<String>) -> Result<Option<u64>> {
+    size.as_deref()
         .map(|s| parse_size(s).map_err(|e| ExitError::usage(format!("--{flag}: {e}")).into()))
         .transpose()
 }
 
-impl ListOpts {
+impl ListOptions {
     fn query(&self) -> Result<Query> {
         Ok(Query {
             filters: Filters {
@@ -149,40 +149,40 @@ impl ListOpts {
     }
 }
 
-pub fn run(ctx: &Ctx, args: ListArgs) -> Result<Exit> {
+pub fn run(cx: &CommandContext, args: ListArgs) -> Result<Exit> {
     match args.resource {
-        Some(res) => run_resource(ctx, res, args.opts),
-        None => overview(ctx, &args.opts),
+        Some(res) => run_resource(cx, res, args.options),
+        None => overview(cx, &args.options),
     }
 }
 
-fn sources(ctx: &Ctx, res: Res) -> Result<(Vec<(String, Workspace)>, bool)> {
-    if res.per_project() {
-        return sql::targets(ctx);
+fn sources(cx: &CommandContext, resource: Resource) -> Result<(Vec<(String, Workspace)>, bool)> {
+    if resource.per_project() {
+        return sql::targets(cx);
     }
-    let ws = ctx.require_chain()?.current;
+    let ws = cx.require_chain()?.current;
     Ok((vec![(String::new(), ws)], false))
 }
 
-fn local_table(res: Res, ws: &Workspace) -> Result<Table> {
-    let store = Store::open_read_only(&ws.db_path())?;
-    let sql = if res == Res::Projects && ws.kind == Kind::Project {
+fn local_table(resource: Resource, workspace: &Workspace) -> Result<Table> {
+    let store = Store::open_read_only(&workspace.db_path())?;
+    let sql = if resource == Resource::Projects && workspace.kind == Kind::Project {
         list::PROJECT_SELF_SQL
     } else {
-        res.spec().sql
+        resource.spec().sql
     };
     Ok(query(&store, "", sql, &[])?)
 }
 
-fn overview(ctx: &Ctx, opts: &ListOpts) -> Result<Exit> {
-    if opts.remote {
+fn overview(cx: &CommandContext, options: &ListOptions) -> Result<Exit> {
+    if options.remote {
         return Err(
             ExitError::usage("--remote needs a resource, e.g. `gled list jobs --remote`").into(),
         );
     }
     let mut t = Table::new("", &["resource", "rows", "about"]);
-    for res in Res::ALL {
-        let (targets, _) = sources(ctx, res)?;
+    for res in Resource::ALL {
+        let (targets, _) = sources(cx, res)?;
         let mut n = 0usize;
         for (_, ws) in &targets {
             n += local_table(res, ws).map(|t| t.rows.len()).unwrap_or(0);
@@ -190,22 +190,22 @@ fn overview(ctx: &Ctx, opts: &ListOpts) -> Result<Exit> {
         t.rows
             .push(vec![res.name().into(), n.into(), res.spec().about.into()]);
     }
-    sql::print(ctx, opts.format, &[t])?;
-    if !ctx.out.json && opts.format == Format::Table {
+    sql::print(cx, options.format, &[t])?;
+    if !cx.out.json && options.format == Format::Table {
         eprintln!("\n`gled list RESOURCE --help` for filters; `gled ls` is short for `gled list`.");
     }
     Ok(Exit::Ok)
 }
 
-pub fn run_resource(ctx: &Ctx, res: Res, opts: ListOpts) -> Result<Exit> {
-    let q = opts.query()?;
-    let (targets, multi) = sources(ctx, res)?;
-    let mut combined = if opts.remote {
-        remote_tables(ctx, res, &opts, &q, &targets, multi)?
+pub fn run_resource(cx: &CommandContext, resource: Resource, options: ListOptions) -> Result<Exit> {
+    let q = options.query()?;
+    let (targets, multi) = sources(cx, resource)?;
+    let mut combined = if options.remote {
+        remote_tables(cx, resource, &options, &q, &targets, multi)?
     } else {
         let mut combined = Table::default();
         for (label, ws) in &targets {
-            let t = local_table(res, ws).map_err(|e| anyhow::anyhow!("{label}: {e}"))?;
+            let t = local_table(resource, ws).map_err(|e| anyhow::anyhow!("{label}: {e}"))?;
             let t = if multi {
                 t.with_leading("project", label)
             } else {
@@ -215,17 +215,17 @@ pub fn run_resource(ctx: &Ctx, res: Res, opts: ListOpts) -> Result<Exit> {
         }
         combined
     };
-    if res == Res::Mrs && !multi {
+    if resource == Resource::Mrs && !multi {
         add_local_column(&targets[0].1, &mut combined);
     }
-    let matched = list::apply(res, &mut combined, &q).map_err(ExitError::usage)?;
-    let defaults = list::default_columns(res, &combined);
-    let format = if ctx.out.json {
+    let matched = list::apply(resource, &mut combined, &q).map_err(ExitError::usage)?;
+    let defaults = list::default_columns(resource, &combined);
+    let format = if cx.out.json {
         Format::Json
     } else {
-        opts.format
+        options.format
     };
-    let shown = match (&opts.columns, format) {
+    let shown = match (&options.columns, format) {
         (Some(c), _) => list::select(&combined, c, &defaults).map_err(ExitError::usage)?,
         (None, Format::Table) => {
             list::select(&combined, &defaults.join(","), &defaults).map_err(ExitError::usage)?
@@ -234,24 +234,24 @@ pub fn run_resource(ctx: &Ctx, res: Res, opts: ListOpts) -> Result<Exit> {
     };
     if format == Format::Table {
         if shown.rows.is_empty() {
-            ctx.out.text(&format!("No {} match.", res.name()))?;
+            cx.out.text(&format!("No {} match.", resource.name()))?;
         } else {
-            sql::print(ctx, format, &[list::format_table(res, &shown)])?;
+            sql::print(cx, format, &[list::format_table(resource, &shown)])?;
         }
-        if matched > shown.rows.len() && !ctx.global.quiet {
+        if matched > shown.rows.len() && !cx.global.quiet {
             eprintln!(
                 "{} of {matched} shown (--limit N, --all for everything)",
                 shown.rows.len()
             );
         }
     } else {
-        sql::print(ctx, format, &[shown])?;
+        sql::print(cx, format, &[shown])?;
     }
     Ok(Exit::Ok)
 }
 
-fn add_local_column(ws: &Workspace, t: &mut Table) {
-    let Ok(Some(chain)) = workspace::discover(&ws.root) else {
+fn add_local_column(workspace: &Workspace, table: &mut Table) {
+    let Ok(Some(chain)) = workspace::discover(&workspace.root) else {
         return;
     };
     let Ok(cfg) = Config::load(Some(&chain)) else {
@@ -263,12 +263,12 @@ fn add_local_column(ws: &Workspace, t: &mut Table) {
     else {
         return;
     };
-    let Some(src) = t.columns.iter().position(|c| c == "source_branch") else {
+    let Some(src) = table.columns.iter().position(|c| c == "source_branch") else {
         return;
     };
     let branches = repo.local_branches().unwrap_or_default();
-    t.columns.push("local".into());
-    for row in &mut t.rows {
+    table.columns.push("local".into());
+    for row in &mut table.rows {
         let b = row[src].as_str().unwrap_or_default();
         row.push(Value::from(if branches.iter().any(|x| x == b) {
             "yes"
@@ -279,14 +279,14 @@ fn add_local_column(ws: &Workspace, t: &mut Table) {
 }
 
 fn remote_tables(
-    ctx: &Ctx,
-    res: Res,
-    opts: &ListOpts,
-    q: &Query,
+    cx: &CommandContext,
+    resource: Resource,
+    options: &ListOptions,
+    query: &Query,
     targets: &[(String, Workspace)],
     multi: bool,
 ) -> Result<Table> {
-    let chain = ctx.require_chain()?;
+    let chain = cx.require_chain()?;
     let cfg = Config::load(Some(&chain))?;
     let target = chain
         .iter()
@@ -300,32 +300,32 @@ fn remote_tables(
             )
         })?;
     let client = session::client(&cfg, &target, cred.token)?;
-    let ropts = remote::Opts {
-        max: opts.remote_max.max(1),
-        state: q.filters.effective_state(&res.spec()),
-        status: q.filters.status.clone(),
-        git_ref: q.filters.git_ref.clone(),
+    let ropts = remote::FetchOptions {
+        max: options.remote_max.max(1),
+        state: query.filters.effective_state(&resource.spec()),
+        status: query.filters.status.clone(),
+        git_ref: query.filters.git_ref.clone(),
     };
     let mut combined = Table::default();
     let mut truncated = Vec::new();
     for (label, ws) in targets {
         let store = ws.store()?;
-        let (fetched, store) = if res == Res::Projects && ws.kind != Kind::Project {
-            let gid = store.meta_get("group_id")?.and_then(|g| g.parse().ok());
-            let f = ctx
+        let (fetched, store) = if resource == Resource::Projects && ws.kind != Kind::Project {
+            let gid = store.meta("group_id")?.and_then(|g| g.parse().ok());
+            let f = cx
                 .block_on(remote::fetch_projects(&client, gid, ropts.max))
                 .map_err(anyhow::Error::msg)?;
-            let s = remote::load(res, &f.items)?;
+            let s = remote::load(resource, &f.items)?;
             (f.truncated, s)
         } else {
             let pid: u64 = store
-                .meta_get("project_id")?
+                .meta("project_id")?
                 .and_then(|p| p.parse().ok())
                 .ok_or_else(|| {
                     ExitError::usage(format!("{label}: no project id; re-run `gled init`"))
                 })?;
-            let f = ctx
-                .block_on(remote::fetch(&client, pid, res, &ropts))
+            let f = cx
+                .block_on(remote::fetch(&client, pid, resource, &ropts))
                 .map_err(|e| {
                     anyhow::anyhow!(
                         "{}{e}",
@@ -336,29 +336,29 @@ fn remote_tables(
                         }
                     )
                 })?;
-            let s = if res == Res::Projects {
+            let s = if resource == Resource::Projects {
                 remote::load_self(&f.items[0])?
             } else {
-                remote::load(res, &f.items)?
+                remote::load(resource, &f.items)?
             };
             (f.truncated, s)
         };
         if fetched {
             truncated.push(label.clone());
         }
-        let sql = if res == Res::Projects && ws.kind == Kind::Project {
+        let sql = if resource == Resource::Projects && ws.kind == Kind::Project {
             list::PROJECT_SELF_SQL
         } else {
-            res.spec().sql
+            resource.spec().sql
         };
-        let t = query(&store, "", sql, &[])?;
+        let t = crate::report::query(&store, "", sql, &[])?;
         combined.extend(if multi {
             t.with_leading("project", label)
         } else {
             t
         });
     }
-    if !truncated.is_empty() && !ctx.global.quiet {
+    if !truncated.is_empty() && !cx.global.quiet {
         let which = if multi {
             format!(" ({})", truncated.join(", "))
         } else {
@@ -367,7 +367,7 @@ fn remote_tables(
         eprintln!(
             "warning: only the newest {} {} were fetched{which}; raise --remote-max for older ones",
             ropts.max,
-            res.name()
+            resource.name()
         );
     }
     Ok(combined)

@@ -121,33 +121,33 @@ pub enum Command {
     List(list::ListArgs),
     /// Merge request commands
     #[command(subcommand)]
-    Mr(mr::MrCmd),
+    Mr(mr::MrCommand),
     /// Issue commands
     #[command(subcommand)]
-    Issue(issue::IssueCmd),
+    Issue(issue::IssueCommand),
     /// Pipelines from the local database
     #[command(subcommand)]
-    Pipeline(pipeline::PipelineCmd),
+    Pipeline(pipeline::PipelineCommand),
     /// Run, retry or cancel pipelines and jobs
     #[command(subcommand)]
-    Ci(ci::CiCmd),
+    Ci(ci::CiCommand),
     /// Job logs
     #[command(subcommand)]
-    Job(job::JobCmd),
+    Job(job::JobCommand),
     /// Run read-only SQL over the workspace database (see docs/schema.md)
     Sql(sql::SqlArgs),
     /// Built-in reports over the synced data
     #[command(subcommand)]
-    Report(report::ReportCmd),
+    Report(report::ReportCommand),
     /// Clean up stale CI/CD artifacts or packages on GitLab
     #[command(subcommand)]
-    Remove(remove::RemoveCmd),
+    Remove(remove::RemoveCommand),
     /// Manage and verify the GitLab token
     #[command(subcommand)]
-    Auth(auth::AuthCmd),
+    Auth(auth::AuthCommand),
     /// Show or change configuration
     #[command(subcommand)]
-    Config(config::ConfigCmd),
+    Config(config::ConfigCommand),
     /// Diagnose connectivity, TLS, token and workspace problems
     Doctor(doctor::DoctorArgs),
     /// Print a shell completion script
@@ -158,36 +158,36 @@ pub enum Command {
 }
 
 /// State shared by command handlers.
-pub struct Ctx {
+pub struct CommandContext {
     pub global: GlobalArgs,
     pub out: Output,
     /// The effective working directory (`-C` applied).
-    pub cwd: PathBuf,
+    pub current_dir: PathBuf,
 }
 
-impl Ctx {
+impl CommandContext {
     /// The workspace chain around the working directory, if any.
     pub fn chain(&self) -> Result<Option<workspace::Chain>> {
-        Ok(workspace::discover(&self.cwd)?)
+        Ok(workspace::discover(&self.current_dir)?)
     }
 
     /// Run a future on a fresh multi-threaded tokio runtime.
-    pub fn block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
+    pub fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("cannot start the async runtime")
-            .block_on(fut)
+            .block_on(future)
     }
 
-    /// Like [`Ctx::chain`], but outside a workspace is an error with a hint.
+    /// Like [`CommandContext::chain`], but outside a workspace is an error with a hint.
     pub fn require_chain(&self) -> Result<workspace::Chain> {
         self.chain()?.ok_or_else(|| {
             ExitError::new(
                 Exit::Error,
                 format!(
                     "{} is not inside a gled workspace; run `gled init` first (or use -C <dir>)",
-                    self.cwd.display()
+                    self.current_dir.display()
                 ),
             )
             .into()
@@ -218,10 +218,10 @@ pub fn run(cli: Cli) -> Result<Exit> {
     if !cwd.is_dir() {
         return Err(ExitError::usage(format!("not a directory: {}", cwd.display())).into());
     }
-    let ctx = Ctx {
+    let cx = CommandContext {
         out: Output::new(cli.global.json, cli.global.color),
         global: cli.global,
-        cwd,
+        current_dir: cwd,
     };
 
     let meta_flag = cli.changelog || cli.full_changelog || cli.agents;
@@ -232,36 +232,36 @@ pub fn run(cli: Cli) -> Result<Exit> {
         .into());
     }
     if cli.changelog {
-        return print_changelog(&ctx);
+        return print_changelog(&cx);
     }
     if cli.full_changelog {
-        ctx.out.text(&changelog::full(changelog::CHANGELOG))?;
+        cx.out.text(&changelog::full(changelog::CHANGELOG))?;
         return Ok(Exit::Ok);
     }
     if cli.agents {
-        return write_agents(&ctx);
+        return write_agents(&cx);
     }
 
     match cli.command {
-        Some(Command::Init(args)) => init::run(&ctx, args),
-        Some(Command::Pull(args)) => pull::run(&ctx, args),
-        Some(Command::Push(args)) => push::run(&ctx, args),
-        Some(Command::Follow(args)) => follow::run(&ctx, args),
-        Some(Command::Remove(cmd)) => remove::run(&ctx, cmd),
-        Some(Command::Sql(args)) => sql::run(&ctx, args),
-        Some(Command::Report(cmd)) => report::run(&ctx, cmd),
-        Some(Command::Status(args)) => status::run(&ctx, args),
-        Some(Command::Diff(args)) => diff::run(&ctx, args),
-        Some(Command::Restore(args)) => restore::run(&ctx, args),
-        Some(Command::List(args)) => list::run(&ctx, args),
-        Some(Command::Mr(cmd)) => mr::run(&ctx, cmd),
-        Some(Command::Issue(cmd)) => issue::run(&ctx, cmd),
-        Some(Command::Pipeline(cmd)) => pipeline::run(&ctx, cmd),
-        Some(Command::Ci(cmd)) => ci::run(&ctx, cmd),
-        Some(Command::Job(cmd)) => job::run(&ctx, cmd),
-        Some(Command::Doctor(args)) => doctor::run(&ctx, args),
-        Some(Command::Auth(cmd)) => auth::run(&ctx, cmd),
-        Some(Command::Config(cmd)) => config::run(&ctx, cmd),
+        Some(Command::Init(args)) => init::run(&cx, args),
+        Some(Command::Pull(args)) => pull::run(&cx, args),
+        Some(Command::Push(args)) => push::run(&cx, args),
+        Some(Command::Follow(args)) => follow::run(&cx, args),
+        Some(Command::Remove(cmd)) => remove::run(&cx, cmd),
+        Some(Command::Sql(args)) => sql::run(&cx, args),
+        Some(Command::Report(cmd)) => report::run(&cx, cmd),
+        Some(Command::Status(args)) => status::run(&cx, args),
+        Some(Command::Diff(args)) => diff::run(&cx, args),
+        Some(Command::Restore(args)) => restore::run(&cx, args),
+        Some(Command::List(args)) => list::run(&cx, args),
+        Some(Command::Mr(cmd)) => mr::run(&cx, cmd),
+        Some(Command::Issue(cmd)) => issue::run(&cx, cmd),
+        Some(Command::Pipeline(cmd)) => pipeline::run(&cx, cmd),
+        Some(Command::Ci(cmd)) => ci::run(&cx, cmd),
+        Some(Command::Job(cmd)) => job::run(&cx, cmd),
+        Some(Command::Doctor(args)) => doctor::run(&cx, args),
+        Some(Command::Auth(cmd)) => auth::run(&cx, cmd),
+        Some(Command::Config(cmd)) => config::run(&cx, cmd),
         Some(Command::Completions { shell }) => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "gled", &mut std::io::stdout());
@@ -274,16 +274,16 @@ pub fn run(cli: Cli) -> Result<Exit> {
     }
 }
 
-fn print_changelog(ctx: &Ctx) -> Result<Exit> {
+fn print_changelog(cx: &CommandContext) -> Result<Exit> {
     match changelog::section_for(changelog::CHANGELOG, meta::VERSION) {
         Some(section) => {
-            if ctx.out.json {
-                ctx.out.json(&serde_json::json!({
+            if cx.out.json {
+                cx.out.json(&serde_json::json!({
                     "version": meta::VERSION,
                     "changelog": section.text,
                 }))?;
             } else {
-                ctx.out.text(section.text)?;
+                cx.out.text(section.text)?;
             }
             Ok(Exit::Ok)
         }
@@ -294,12 +294,16 @@ fn print_changelog(ctx: &Ctx) -> Result<Exit> {
     }
 }
 
-fn write_agents(ctx: &Ctx) -> Result<Exit> {
-    let outcome = agents::write(&ctx.cwd)
-        .with_context(|| format!("cannot write {}", ctx.cwd.join("AGENTS.md").display()))?;
-    let path = ctx.cwd.join("AGENTS.md");
-    if ctx.out.json {
-        ctx.out.json(&serde_json::json!({
+fn write_agents(cx: &CommandContext) -> Result<Exit> {
+    let outcome = agents::write(&cx.current_dir).with_context(|| {
+        format!(
+            "cannot write {}",
+            cx.current_dir.join("AGENTS.md").display()
+        )
+    })?;
+    let path = cx.current_dir.join("AGENTS.md");
+    if cx.out.json {
+        cx.out.json(&serde_json::json!({
             "path": path,
             "outcome": outcome,
         }))?;
@@ -310,7 +314,7 @@ fn write_agents(ctx: &Ctx) -> Result<Exit> {
             agents::Outcome::Appended => "Appended a gled section to",
             agents::Outcome::Unchanged => "Already up to date:",
         };
-        ctx.out.text(&format!("{verb} {}", path.display()))?;
+        cx.out.text(&format!("{verb} {}", path.display()))?;
     }
     Ok(Exit::Ok)
 }

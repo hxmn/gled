@@ -13,8 +13,8 @@ pub fn extension(format: &str) -> &'static str {
 }
 
 /// Format for a file extension (new pages).
-pub fn format_for(ext: &str) -> Option<&'static str> {
-    match ext {
+pub fn format_for(extension: &str) -> Option<&'static str> {
+    match extension {
         "md" | "markdown" => Some("markdown"),
         "rdoc" => Some("rdoc"),
         "adoc" | "asciidoc" => Some("asciidoc"),
@@ -39,8 +39,8 @@ pub fn path_for(slug: &str, format: &str) -> Option<PathBuf> {
 }
 
 /// Slug and format of a file below `wiki/` (inverse of [`path_for`]).
-pub fn slug_for(rel: &Path) -> Option<(String, &'static str)> {
-    let inner = rel.strip_prefix("wiki").ok()?;
+pub fn slug_for(relative: &Path) -> Option<(String, &'static str)> {
+    let inner = relative.strip_prefix("wiki").ok()?;
     let ext = inner.extension()?.to_str()?;
     let format = format_for(ext)?;
     let stem = inner.with_extension("");
@@ -57,7 +57,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paths() {
+    fn slugs_map_to_safe_paths() {
         assert_eq!(
             path_for("docs/setup", "markdown").unwrap(),
             PathBuf::from("wiki/docs/setup.md")

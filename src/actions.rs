@@ -4,14 +4,14 @@
 use serde_json::Value;
 
 use crate::api::Client;
-use crate::api::endpoints::data as ep;
+use crate::api::endpoints::read as ep;
 use crate::api::endpoints::write::{self as w, Noteable as WNoteable};
 use crate::doc;
 use crate::store::Store;
-use crate::store::data::{self, Noteable};
+use crate::store::mirror::{self, Noteable};
 
-fn wn(k: doc::Kind) -> WNoteable {
-    match k {
+fn noteable(kind: doc::Kind) -> WNoteable {
+    match kind {
         doc::Kind::Mr => WNoteable::MergeRequest,
         doc::Kind::Issue => WNoteable::Issue,
     }
@@ -30,23 +30,23 @@ pub struct FetchedItem {
 /// in any task.
 pub async fn fetch_item(
     client: &Client,
-    pid: u64,
+    project_id: u64,
     kind: doc::Kind,
     iid: i64,
 ) -> Result<FetchedItem, String> {
     let raw = client
-        .send(&w::get_item(pid, wn(kind), iid))
+        .send(&w::get_item(project_id, noteable(kind), iid))
         .await
         .map_err(|e| e.to_string())?
         .body;
     let discussions = client
-        .pager(w::discussions(pid, wn(kind), iid))
+        .pager(w::discussions(project_id, noteable(kind), iid))
         .all()
         .await
         .map_err(|e| e.to_string())?;
     let approvals = if kind == doc::Kind::Mr {
         client
-            .send(&ep::mr_approvals(pid, iid))
+            .send(&ep::mr_approvals(project_id, iid))
             .await
             .ok()
             .map(|r| r.body)
@@ -63,25 +63,25 @@ pub async fn fetch_item(
 }
 
 /// Store a fetched MR/issue (users, item, discussions, approvals) in one transaction.
-pub fn store_item(conn: &rusqlite::Connection, f: &FetchedItem) -> crate::store::Result<()> {
+pub fn store_item(connection: &rusqlite::Connection, f: &FetchedItem) -> crate::store::Result<()> {
     let noteable = match f.kind {
         doc::Kind::Mr => Noteable::MergeRequest,
         doc::Kind::Issue => Noteable::Issue,
     };
-    let tx = conn.unchecked_transaction()?;
+    let tx = connection.unchecked_transaction()?;
     let mut users = Vec::new();
-    data::collect_users(&f.raw, &mut users);
+    mirror::collect_users(&f.raw, &mut users);
     for d in &f.discussions {
-        data::collect_users(d, &mut users);
+        mirror::collect_users(d, &mut users);
     }
-    data::upsert_users(&tx, &users)?;
+    mirror::upsert_users(&tx, &users)?;
     let up = match f.kind {
-        doc::Kind::Mr => data::upsert_mr(&tx, &f.raw)?,
-        doc::Kind::Issue => data::upsert_issue(&tx, &f.raw)?,
+        doc::Kind::Mr => mirror::upsert_mr(&tx, &f.raw)?,
+        doc::Kind::Issue => mirror::upsert_issue(&tx, &f.raw)?,
     };
-    data::replace_discussions(&tx, noteable, f.iid, &f.discussions)?;
+    mirror::replace_discussions(&tx, noteable, f.iid, &f.discussions)?;
     if let Some(a) = &f.approvals {
-        data::upsert_approvals(&tx, up.id, a)?;
+        mirror::upsert_approvals(&tx, up.id, a)?;
     }
     tx.commit()?;
     Ok(())
@@ -91,49 +91,49 @@ pub fn store_item(conn: &rusqlite::Connection, f: &FetchedItem) -> crate::store:
 pub async fn refresh_item(
     client: &Client,
     store: &Store,
-    pid: u64,
+    project_id: u64,
     kind: doc::Kind,
     iid: i64,
 ) -> Result<(), String> {
-    let f = fetch_item(client, pid, kind, iid).await?;
-    store_item(store.conn(), &f).map_err(|e| e.to_string())
+    let f = fetch_item(client, project_id, kind, iid).await?;
+    store_item(store.connection(), &f).map_err(|e| e.to_string())
 }
 
 /// Re-fetch one pipeline with its jobs into the database.
 pub async fn refresh_pipeline(
     client: &Client,
     store: &Store,
-    pid: u64,
+    project_id: u64,
     id: i64,
     trigger_jobs: bool,
 ) -> Result<(), String> {
     let detail = client
-        .send(&ep::pipeline(pid, id))
+        .send(&ep::pipeline(project_id, id))
         .await
         .map_err(|e| e.to_string())?
         .body;
     let jobs = client
-        .pager(ep::pipeline_jobs(pid, id))
+        .pager(ep::pipeline_jobs(project_id, id))
         .all()
         .await
         .map_err(|e| e.to_string())?;
     let bridges = client
-        .pager(ep::pipeline_trigger_jobs(pid, id, trigger_jobs))
+        .pager(ep::pipeline_trigger_jobs(project_id, id, trigger_jobs))
         .all()
         .await
         .unwrap_or_default();
     let run = || -> crate::store::Result<()> {
-        let tx = store.conn().unchecked_transaction()?;
+        let tx = store.connection().unchecked_transaction()?;
         let mut users = Vec::new();
-        data::collect_users(&detail, &mut users);
+        mirror::collect_users(&detail, &mut users);
         for j in &jobs {
-            data::collect_users(j, &mut users);
+            mirror::collect_users(j, &mut users);
         }
-        data::upsert_users(&tx, &users)?;
+        mirror::upsert_users(&tx, &users)?;
         let is_child = detail.get("source").and_then(Value::as_str) == Some("parent_pipeline");
-        data::upsert_pipeline(&tx, &detail, is_child)?;
-        data::replace_jobs(&tx, id, "build", &jobs)?;
-        data::replace_jobs(&tx, id, "bridge", &bridges)?;
+        mirror::upsert_pipeline(&tx, &detail, is_child)?;
+        mirror::replace_jobs(&tx, id, "build", &jobs)?;
+        mirror::replace_jobs(&tx, id, "bridge", &bridges)?;
         tx.commit()?;
         Ok(())
     };

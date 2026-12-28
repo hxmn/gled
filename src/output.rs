@@ -40,12 +40,12 @@ impl Output {
     }
 
     /// Print text to stdout, adding a trailing newline if missing.
-    pub fn text(&self, s: &str) -> io::Result<()> {
+    pub fn text(&self, text: &str) -> io::Result<()> {
         let mut out = io::stdout().lock();
-        let res = if s.ends_with('\n') {
-            out.write_all(s.as_bytes())
+        let res = if text.ends_with('\n') {
+            out.write_all(text.as_bytes())
         } else {
-            writeln!(out, "{s}")
+            writeln!(out, "{text}")
         };
         ignore_broken_pipe(res.and_then(|()| out.flush()))
     }
@@ -102,8 +102,8 @@ pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     out
 }
 
-fn ignore_broken_pipe(res: io::Result<()>) -> io::Result<()> {
-    match res {
+fn ignore_broken_pipe(result: io::Result<()>) -> io::Result<()> {
+    match result {
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         other => other,
     }

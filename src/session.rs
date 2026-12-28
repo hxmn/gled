@@ -24,19 +24,19 @@ impl Target {
     }
 
     /// The instance a workspace is bound to (`meta.base_url`), if recorded.
-    pub fn from_workspace(ws: &Workspace) -> anyhow::Result<Option<Self>> {
-        let store = ws.store()?;
-        match store.meta_get("base_url")? {
+    pub fn from_workspace(workspace: &Workspace) -> anyhow::Result<Option<Self>> {
+        let store = workspace.store()?;
+        match store.meta("base_url")? {
             Some(url) => Ok(Some(Self::from_url(&url)?)),
             None => Ok(None),
         }
     }
 
     /// Record this instance as the workspace's GitLab.
-    pub fn save_to(&self, ws: &Workspace) -> anyhow::Result<()> {
-        let store = ws.store()?;
-        store.meta_set("base_url", self.display_url())?;
-        store.meta_set("host", &self.host)?;
+    pub fn save_to(&self, workspace: &Workspace) -> anyhow::Result<()> {
+        let store = workspace.store()?;
+        store.set_meta("base_url", self.display_url())?;
+        store.set_meta("host", &self.host)?;
         Ok(())
     }
 
@@ -47,44 +47,44 @@ impl Target {
 }
 
 /// Client options from the effective config (api.*, tls.*).
-pub fn client_options(cfg: &Config, target: &Target, token: Secret) -> ClientOptions {
+pub fn client_options(config: &Config, target: &Target, token: Secret) -> ClientOptions {
     let mut opts = ClientOptions::new(target.display_url(), token);
-    opts.concurrency = cfg.int("api.concurrency").clamp(1, 64) as usize;
-    if let Some(t) = cfg.duration("api.timeout") {
+    opts.concurrency = config.int("api.concurrency").clamp(1, 64) as usize;
+    if let Some(t) = config.duration("api.timeout") {
         opts.timeout = t;
     }
-    opts.ca_file = cfg.path("tls.ca_file");
-    opts.insecure = cfg.bool("tls.insecure");
+    opts.ca_file = config.path("tls.ca_file");
+    opts.insecure = config.bool("tls.insecure");
     opts
 }
 
-pub fn client(cfg: &Config, target: &Target, token: Secret) -> Result<Client, api::ApiError> {
-    Client::new(client_options(cfg, target, token))
+pub fn client(config: &Config, target: &Target, token: Secret) -> Result<Client, api::ApiError> {
+    Client::new(client_options(config, target, token))
 }
 
 /// `gled follow` polls every few seconds, so the next tick is its retry: one request may take at
 /// most [`FOLLOW_TIMEOUT`] (or `api.timeout` if lower) and is tried twice (PLAN-0023).
 pub fn follow_client(
-    cfg: &Config,
+    config: &Config,
     target: &Target,
     token: Secret,
 ) -> Result<Client, api::ApiError> {
-    Client::new(follow_options(client_options(cfg, target, token)))
+    Client::new(follow_options(client_options(config, target, token)))
 }
 
 pub const FOLLOW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-fn follow_options(mut opts: ClientOptions) -> ClientOptions {
-    opts.timeout = opts.timeout.min(FOLLOW_TIMEOUT);
-    opts.retry.max_attempts = opts.retry.max_attempts.min(2);
-    opts
+fn follow_options(mut options: ClientOptions) -> ClientOptions {
+    options.timeout = options.timeout.min(FOLLOW_TIMEOUT);
+    options.retry.max_attempts = options.retry.max_attempts.min(2);
+    options
 }
 
 /// The verified username of the token user for `host`, from the nearest workspace that has it.
 pub fn username(chain: &crate::workspace::Chain, host: &str) -> Option<String> {
     chain
         .iter()
-        .find_map(|w| w.store().ok()?.cred_get(host).ok()??.username)
+        .find_map(|w| w.store().ok()?.credentials(host).ok()??.username)
 }
 
 #[cfg(test)]
@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn follow_options_cap_timeout_and_attempts() {
+    fn follow_caps_timeout_and_attempts() {
         let mut opts = ClientOptions::new("https://gitlab.example.com", Secret::new("t"));
         opts.timeout = Duration::from_secs(30);
         let f = follow_options(opts.clone());

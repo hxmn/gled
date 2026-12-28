@@ -4,13 +4,13 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::Value;
 
-use super::Ctx;
+use super::CommandContext;
 use super::project::{After, Remote, act};
 use crate::api::endpoints::actions as a;
 use crate::exit::{Exit, ExitError};
 
 #[derive(Debug, Subcommand)]
-pub enum CiCmd {
+pub enum CiCommand {
     /// Start a new pipeline
     Run {
         /// Branch or tag (default: the project's default branch)
@@ -43,10 +43,10 @@ pub enum CiCmd {
 }
 
 /// Parse `KEY=VALUE`.
-pub fn parse_var(s: &str) -> Result<(String, String), String> {
-    match s.split_once('=') {
+pub fn parse_variable(text: &str) -> Result<(String, String), String> {
+    match text.split_once('=') {
         Some((k, v)) if !k.trim().is_empty() => Ok((k.trim().to_string(), v.to_string())),
-        _ => Err(format!("expected KEY=VALUE, got {s:?}")),
+        _ => Err(format!("expected KEY=VALUE, got {text:?}")),
     }
 }
 
@@ -57,14 +57,14 @@ fn pipeline_of(body: &Value) -> Option<i64> {
         .or_else(|| body.get("id").and_then(Value::as_i64))
 }
 
-pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
-    let r = Remote::open(ctx)?;
-    let pid = r.local.pid;
-    let (body, text) = match cmd {
-        CiCmd::Run { git_ref, vars, yes } => {
+pub fn run(cx: &CommandContext, command: CiCommand) -> Result<Exit> {
+    let r = Remote::open(cx)?;
+    let pid = r.local.project_id;
+    let (body, text) = match command {
+        CiCommand::Run { git_ref, vars, yes } => {
             let vars = vars
                 .iter()
-                .map(|v| parse_var(v))
+                .map(|v| parse_variable(v))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(ExitError::usage)?;
             let git_ref = git_ref
@@ -77,7 +77,7 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
                 })
                 .ok_or_else(|| ExitError::usage("no ref; pass --ref"))?;
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "ci run",
                 &git_ref,
@@ -87,7 +87,7 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
                 After::Nothing,
             )?;
             if let Some(id) = pipeline_of(&body) {
-                let _ = ctx.block_on(crate::actions::refresh_pipeline(
+                let _ = cx.block_on(crate::actions::refresh_pipeline(
                     &r.client,
                     &r.local.store,
                     pid,
@@ -102,14 +102,14 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
             );
             (body, text)
         }
-        CiCmd::Retry { id, job, yes } => {
+        CiCommand::Retry { id, job, yes } => {
             let (what, req) = if job {
                 (format!("Retry job {id}"), a::job_retry(pid, id))
             } else {
                 (format!("Retry pipeline #{id}"), a::pipeline_retry(pid, id))
             };
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "ci retry",
                 &id.to_string(),
@@ -123,7 +123,7 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
                 },
             )?;
             if job && let Some(p) = pipeline_of(&body) {
-                let _ = ctx.block_on(crate::actions::refresh_pipeline(
+                let _ = cx.block_on(crate::actions::refresh_pipeline(
                     &r.client,
                     &r.local.store,
                     pid,
@@ -133,7 +133,7 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
             }
             (body, format!("{what}: done"))
         }
-        CiCmd::Cancel { id, job, yes } => {
+        CiCommand::Cancel { id, job, yes } => {
             let (what, req) = if job {
                 (format!("Cancel job {id}"), a::job_cancel(pid, id))
             } else {
@@ -143,7 +143,7 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
                 )
             };
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "ci cancel",
                 &id.to_string(),
@@ -159,10 +159,10 @@ pub fn run(ctx: &Ctx, cmd: CiCmd) -> Result<Exit> {
             (body, format!("{what}: done"))
         }
     };
-    if ctx.out.json {
-        ctx.out.json(&body)?;
+    if cx.out.json {
+        cx.out.json(&body)?;
     } else {
-        ctx.out.text(&text)?;
+        cx.out.text(&text)?;
     }
     Ok(Exit::Ok)
 }
@@ -172,13 +172,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vars() {
-        assert_eq!(parse_var("A=b=c").unwrap(), ("A".into(), "b=c".into()));
+    fn variables_split_at_the_first_equals_sign() {
+        assert_eq!(parse_variable("A=b=c").unwrap(), ("A".into(), "b=c".into()));
         assert_eq!(
-            parse_var("EMPTY=").unwrap(),
+            parse_variable("EMPTY=").unwrap(),
             ("EMPTY".into(), String::new())
         );
-        assert!(parse_var("=x").is_err());
-        assert!(parse_var("nokey").is_err());
+        assert!(parse_variable("=x").is_err());
+        assert!(parse_variable("nokey").is_err());
     }
 }

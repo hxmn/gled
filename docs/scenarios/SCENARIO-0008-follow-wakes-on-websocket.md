@@ -1,6 +1,6 @@
 # SCENARIO-0008: WebSocket messages wake `follow` up
 
-- Test: `follow_websocket_wakes_up` in `tests/e2e.rs`
+- Test: `websocket_messages_wake_follow_up` in `tests/e2e.rs`
 
 ## Given
 

@@ -1,6 +1,6 @@
 # SCENARIO-0001: Log in and show the status
 
-- Test: `auth_login_and_status` in `tests/e2e.rs`
+- Test: `login_stores_a_working_token` in `tests/e2e.rs`
 
 ## Given
 

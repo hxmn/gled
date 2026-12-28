@@ -3,26 +3,26 @@
 use anyhow::Result;
 use clap::Subcommand;
 
-use super::Ctx;
+use super::CommandContext;
 use super::project::Local;
 use crate::exit::{Exit, ExitError};
 use crate::report::{query, render_json, render_text};
 
 #[derive(Debug, Subcommand)]
-pub enum PipelineCmd {
+pub enum PipelineCommand {
     /// List pipelines (same as `gled list pipelines`)
-    List(Box<super::list::ListOpts>),
+    List(Box<super::list::ListOptions>),
     /// Show a pipeline and its jobs from the local database
     View { id: i64 },
 }
 
-pub fn run(ctx: &Ctx, cmd: PipelineCmd) -> Result<Exit> {
-    match cmd {
-        PipelineCmd::List(opts) => {
-            super::list::run_resource(ctx, crate::list::Res::Pipelines, *opts)
+pub fn run(cx: &CommandContext, command: PipelineCommand) -> Result<Exit> {
+    match command {
+        PipelineCommand::List(opts) => {
+            super::list::run_resource(cx, crate::list::Resource::Pipelines, *opts)
         }
-        PipelineCmd::View { id } => {
-            let l = Local::open(ctx)?;
+        PipelineCommand::View { id } => {
+            let l = Local::open(cx)?;
             let p = query(
                 &l.store,
                 "pipeline",
@@ -43,10 +43,10 @@ pub fn run(ctx: &Ctx, cmd: PipelineCmd) -> Result<Exit> {
                  WHERE pipeline_id = ?1 ORDER BY id",
                 &[&id],
             )?;
-            if ctx.out.json {
-                ctx.out.json(&render_json(&[p, jobs]))?;
+            if cx.out.json {
+                cx.out.json(&render_json(&[p, jobs]))?;
             } else {
-                ctx.out.text(&render_text(&[p, jobs]))?;
+                cx.out.text(&render_text(&[p, jobs]))?;
             }
             Ok(Exit::Ok)
         }

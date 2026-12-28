@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::{Table, median, num, percentile, query};
+use super::{Table, median, number, percentile, query};
 use crate::store::{Result, Store};
 
 /// Report options.
 #[derive(Debug, Clone)]
-pub struct Opts {
+pub struct ReportOptions {
     /// RFC 3339 lower bound for the period.
     pub since: String,
     /// `ci` only: restrict to one ref.
@@ -17,7 +17,7 @@ pub struct Opts {
 }
 
 #[derive(Default)]
-struct Agg {
+struct Tally {
     runs: i64,
     ok: i64,
     bad: i64,
@@ -25,7 +25,7 @@ struct Agg {
     queued: Vec<f64>,
 }
 
-impl Agg {
+impl Tally {
     fn add(&mut self, status: Option<&str>, duration: Option<f64>, queued: Option<f64>) {
         self.runs += 1;
         match status {
@@ -43,29 +43,29 @@ impl Agg {
     }
 }
 
-fn f(v: &Value) -> Option<f64> {
-    v.as_f64()
+fn float_at(value: &Value) -> Option<f64> {
+    value.as_f64()
 }
 
 /// `mr-flow`: merge speed and review latency per week, open MRs, reviewer load.
-pub fn mr_flow(store: &Store, o: &Opts) -> Result<Vec<Table>> {
+pub fn mr_flow(store: &Store, options: &ReportOptions) -> Result<Vec<Table>> {
     let rows = query(
         store,
         "",
         "SELECT strftime('%Y-W%W', merged_at) AS week, hours_to_merge, hours_to_first_review
          FROM v_mr_flow WHERE merged_at IS NOT NULL AND julianday(merged_at) >= julianday(?1)
          ORDER BY merged_at",
-        &[&o.since],
+        &[&options.since],
     )?;
     let mut by_week: BTreeMap<String, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
     for r in &rows.rows {
         let e = by_week
             .entry(r[0].as_str().unwrap_or_default().to_string())
             .or_default();
-        if let Some(h) = f(&r[1]) {
+        if let Some(h) = float_at(&r[1]) {
             e.0.push(h);
         }
-        if let Some(h) = f(&r[2]) {
+        if let Some(h) = float_at(&r[2]) {
             e.1.push(h);
         }
     }
@@ -83,9 +83,9 @@ pub fn mr_flow(store: &Store, o: &Opts) -> Result<Vec<Table>> {
         weekly.rows.push(vec![
             Value::from(week),
             Value::from(merge.len()),
-            num(median(&merge)),
-            num(percentile(&merge, 90.0)),
-            num(median(&review)),
+            number(median(&merge)),
+            number(percentile(&merge, 90.0)),
+            number(median(&review)),
         ]);
     }
     let open = query(
@@ -113,20 +113,20 @@ pub fn mr_flow(store: &Store, o: &Opts) -> Result<Vec<Table>> {
 }
 
 /// `issues`: opened/closed per week, age of open issues, open issues per label.
-pub fn issues(store: &Store, o: &Opts) -> Result<Vec<Table>> {
+pub fn issues(store: &Store, options: &ReportOptions) -> Result<Vec<Table>> {
     let opened = query(
         store,
         "",
         "SELECT strftime('%Y-W%W', created_at), count(*) FROM v_issues
          WHERE julianday(created_at) >= julianday(?1) GROUP BY 1",
-        &[&o.since],
+        &[&options.since],
     )?;
     let closed = query(
         store,
         "",
         "SELECT strftime('%Y-W%W', closed_at), count(*) FROM v_issues
          WHERE closed_at IS NOT NULL AND julianday(closed_at) >= julianday(?1) GROUP BY 1",
-        &[&o.since],
+        &[&options.since],
     )?;
     let mut weeks: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     for r in &opened.rows {
@@ -171,21 +171,21 @@ pub fn issues(store: &Store, o: &Opts) -> Result<Vec<Table>> {
 }
 
 /// `ci`: pipeline health per week, per-job failure rates and durations, flaky jobs, stages.
-pub fn ci(store: &Store, o: &Opts) -> Result<Vec<Table>> {
-    let r = o.git_ref.clone().unwrap_or_default();
+pub fn ci(store: &Store, options: &ReportOptions) -> Result<Vec<Table>> {
+    let r = options.git_ref.clone().unwrap_or_default();
     let pipes = query(
         store,
         "",
         "SELECT strftime('%Y-W%W', created_at), status, duration FROM v_pipelines
          WHERE julianday(created_at) >= julianday(?1) AND (?2 = '' OR ref = ?2)",
-        &[&o.since, &r],
+        &[&options.since, &r],
     )?;
-    let mut by_week: BTreeMap<String, Agg> = BTreeMap::new();
+    let mut by_week: BTreeMap<String, Tally> = BTreeMap::new();
     for row in &pipes.rows {
         by_week
             .entry(row[0].as_str().unwrap_or_default().into())
             .or_default()
-            .add(row[1].as_str(), f(&row[2]), None);
+            .add(row[1].as_str(), float_at(&row[2]), None);
     }
     let mut weekly = Table::new(
         "weekly",
@@ -205,9 +205,9 @@ pub fn ci(store: &Store, o: &Opts) -> Result<Vec<Table>> {
             Value::from(a.runs),
             Value::from(a.ok),
             Value::from(a.bad),
-            num(a.rate(true)),
-            num(median(&a.durations)),
-            num(percentile(&a.durations, 90.0)),
+            number(a.rate(true)),
+            number(median(&a.durations)),
+            number(percentile(&a.durations, 90.0)),
         ]);
     }
     let jobs_raw = query(
@@ -215,14 +215,14 @@ pub fn ci(store: &Store, o: &Opts) -> Result<Vec<Table>> {
         "",
         "SELECT name, status, duration, queued_duration FROM v_jobs
          WHERE kind = 'build' AND julianday(created_at) >= julianday(?1) AND (?2 = '' OR ref = ?2)",
-        &[&o.since, &r],
+        &[&options.since, &r],
     )?;
-    let mut by_job: BTreeMap<String, Agg> = BTreeMap::new();
+    let mut by_job: BTreeMap<String, Tally> = BTreeMap::new();
     for row in &jobs_raw.rows {
         by_job
             .entry(row[0].as_str().unwrap_or_default().into())
             .or_default()
-            .add(row[1].as_str(), f(&row[2]), f(&row[3]));
+            .add(row[1].as_str(), float_at(&row[2]), float_at(&row[3]));
     }
     let mut jobs = Table::new(
         "jobs",
@@ -242,9 +242,9 @@ pub fn ci(store: &Store, o: &Opts) -> Result<Vec<Table>> {
             Value::from(name),
             Value::from(a.runs),
             Value::from(a.bad),
-            num(a.rate(false)),
-            num(median(&a.durations)),
-            num(median(&a.queued)),
+            number(a.rate(false)),
+            number(median(&a.durations)),
+            number(median(&a.queued)),
         ]);
     }
     let flaky = query(
@@ -257,7 +257,7 @@ pub fn ci(store: &Store, o: &Opts) -> Result<Vec<Table>> {
            AND EXISTS (SELECT 1 FROM v_jobs k WHERE k.sha = j.sha AND k.name = j.name AND k.status = 'success'
                        AND julianday(k.created_at) >= julianday(j.created_at))
          GROUP BY j.name ORDER BY flaky_commits DESC, job",
-        &[&o.since, &r],
+        &[&options.since, &r],
     )?;
     let stages = query(
         store,
@@ -267,13 +267,13 @@ pub fn ci(store: &Store, o: &Opts) -> Result<Vec<Table>> {
          FROM v_jobs WHERE kind = 'build' AND duration IS NOT NULL
            AND julianday(created_at) >= julianday(?1) AND (?2 = '' OR ref = ?2)
          GROUP BY stage ORDER BY avg_duration_s DESC",
-        &[&o.since, &r],
+        &[&options.since, &r],
     )?;
     Ok(vec![weekly, jobs, flaky, stages])
 }
 
 /// `storage`: artifact and package bytes by age/job/ref/name, and what cleanup would free.
-pub fn storage(store: &Store, _o: &Opts) -> Result<Vec<Table>> {
+pub fn storage(store: &Store, _options: &ReportOptions) -> Result<Vec<Table>> {
     let by_age = query(
         store,
         "artifacts_by_age",
@@ -344,7 +344,7 @@ pub fn storage(store: &Store, _o: &Opts) -> Result<Vec<Table>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::data;
+    use crate::store::mirror;
     use serde_json::json;
 
     fn store() -> (tempfile::TempDir, Store) {
@@ -353,18 +353,18 @@ mod tests {
         (dir, st)
     }
 
-    fn opts() -> Opts {
-        Opts {
+    fn options() -> ReportOptions {
+        ReportOptions {
             since: "2026-01-01T00:00:00Z".into(),
             git_ref: None,
         }
     }
 
     #[test]
-    fn mr_flow_numbers() {
+    fn mr_flow_measures_review_and_merge_times() {
         let (_d, st) = store();
-        let c = st.conn();
-        data::upsert_users(
+        let c = st.connection();
+        mirror::upsert_users(
             c,
             &[
                 json!({"id": 1, "username": "alice"}),
@@ -372,19 +372,19 @@ mod tests {
             ],
         )
         .unwrap();
-        data::upsert_mr(c, &json!({"id": 11, "iid": 1, "title": "a", "state": "merged", "author": {"id": 1},
+        mirror::upsert_mr(c, &json!({"id": 11, "iid": 1, "title": "a", "state": "merged", "author": {"id": 1},
             "created_at": "2026-03-02T00:00:00Z", "merged_at": "2026-03-02T10:00:00Z", "updated_at": "2026-03-02T10:00:00Z",
             "reviewers": [{"id": 2}]})).unwrap();
-        data::upsert_mr(c, &json!({"id": 12, "iid": 2, "title": "b", "state": "merged", "author": {"id": 1},
+        mirror::upsert_mr(c, &json!({"id": 12, "iid": 2, "title": "b", "state": "merged", "author": {"id": 1},
             "created_at": "2026-03-03T00:00:00Z", "merged_at": "2026-03-04T06:00:00Z", "updated_at": "2026-03-04T06:00:00Z"})).unwrap();
-        data::upsert_mr(c, &json!({"id": 13, "iid": 3, "title": "c", "state": "opened", "author": {"id": 1},
+        mirror::upsert_mr(c, &json!({"id": 13, "iid": 3, "title": "c", "state": "opened", "author": {"id": 1},
             "created_at": "2026-03-05T00:00:00Z", "updated_at": "2026-03-05T00:00:00Z", "reviewers": [{"id": 2}]})).unwrap();
-        data::replace_discussions(c, data::Noteable::MergeRequest, 1, &[json!({"id": "d1", "notes": [
+        mirror::replace_discussions(c, mirror::Noteable::MergeRequest, 1, &[json!({"id": "d1", "notes": [
             {"id": 1, "author": {"id": 1}, "body": "self", "system": false, "created_at": "2026-03-02T01:00:00Z"},
             {"id": 2, "author": {"id": 2}, "body": "review", "system": false, "created_at": "2026-03-02T02:00:00Z"},
             {"id": 3, "author": {"id": 2}, "body": "sys", "system": true, "created_at": "2026-03-02T00:30:00Z"}
         ]})]).unwrap();
-        let t = mr_flow(&st, &opts()).unwrap();
+        let t = mr_flow(&st, &options()).unwrap();
         assert_eq!(t[0].rows.len(), 1, "{:?}", t[0]);
         let w = &t[0].rows[0];
         assert_eq!(w[1], json!(2));
@@ -396,22 +396,22 @@ mod tests {
     }
 
     #[test]
-    fn ci_flaky_and_rates() {
+    fn ci_report_finds_flaky_jobs_and_success_rates() {
         let (_d, st) = store();
-        let c = st.conn();
+        let c = st.connection();
         for (id, sha, status, dur) in [
             (1, "aaa", "failed", 100),
             (2, "aaa", "success", 50),
             (3, "bbb", "success", 70),
         ] {
-            data::upsert_pipeline(
+            mirror::upsert_pipeline(
                 c,
                 &json!({"id": id, "sha": sha, "ref": "main", "status": status, "duration": dur,
                 "created_at": format!("2026-03-0{id}T00:00:00Z")}),
                 false,
             )
             .unwrap();
-            data::replace_jobs(
+            mirror::replace_jobs(
                 c,
                 id,
                 "build",
@@ -422,29 +422,29 @@ mod tests {
             )
             .unwrap();
         }
-        let t = ci(&st, &opts()).unwrap();
+        let t = ci(&st, &options()).unwrap();
         let total: i64 = t[0].rows.iter().map(|r| r[1].as_i64().unwrap()).sum();
         assert_eq!(total, 3);
         assert_eq!(t[1].rows[0][0], json!("test"));
         assert_eq!(t[1].rows[0][2], json!(1));
         assert_eq!(t[1].rows[0][3], json!(0.33));
         assert_eq!(t[2].rows, vec![vec![json!("test"), json!(1)]]);
-        let only_dev = Opts {
+        let only_dev = ReportOptions {
             git_ref: Some("dev".into()),
-            ..opts()
+            ..options()
         };
         assert!(ci(&st, &only_dev).unwrap()[0].rows.is_empty());
     }
 
     #[test]
-    fn storage_sums() {
+    fn storage_report_sums_artifact_sizes() {
         let (_d, st) = store();
-        let c = st.conn();
-        data::replace_jobs(c, 1, "build", &[
+        let c = st.connection();
+        mirror::replace_jobs(c, 1, "build", &[
             json!({"id": 1, "name": "build", "ref": "main", "finished_at": "2020-01-01T00:00:00Z",
                    "artifacts": [{"file_type": "archive", "filename": "a.zip", "size": 1000}, {"file_type": "trace", "filename": "job.log", "size": 5}]}),
         ]).unwrap();
-        let t = storage(&st, &opts()).unwrap();
+        let t = storage(&st, &options()).unwrap();
         assert_eq!(t[0].rows, vec![vec![json!(">90d"), json!(1), json!(1000)]]);
         assert_eq!(t[4].rows[0][2], json!(1000));
     }

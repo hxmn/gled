@@ -1,6 +1,6 @@
 //! Instance metadata, the current user and token introspection.
 
-use crate::api::models::{Metadata, TokenInfo, User};
+use crate::api::models::{Metadata, TokenDetails, User};
 use crate::api::{Client, Request, Result};
 
 /// GitLab version and edition. <https://docs.gitlab.com/api/metadata/>
@@ -18,7 +18,7 @@ pub async fn current_user(client: &Client) -> Result<User> {
 ///
 /// Returns `Ok(None)` for tokens that are not personal access tokens (the endpoint answers
 /// 401/403/404 for those).
-pub async fn token_self(client: &Client) -> Result<Option<TokenInfo>> {
+pub async fn token_self(client: &Client) -> Result<Option<TokenDetails>> {
     match client
         .get_json(Request::get("personal_access_tokens/self"))
         .await

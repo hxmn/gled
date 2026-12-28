@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::doc::build::{self, BuildOptions};
 use crate::doc::{self, Document, lists, wiki};
-use crate::store::{DocRow, Store, StoreError};
+use crate::store::{DocumentRow, Store, StoreError};
 use crate::workspace::Kind as WsKind;
 
 #[derive(Debug, thiserror::Error)]
@@ -24,8 +24,8 @@ pub enum FilesError {
 }
 
 impl From<rusqlite::Error> for FilesError {
-    fn from(e: rusqlite::Error) -> Self {
-        FilesError::Store(StoreError::from(e))
+    fn from(error: rusqlite::Error) -> Self {
+        FilesError::Store(StoreError::from(error))
     }
 }
 
@@ -78,10 +78,10 @@ pub fn state_dir(kind: doc::Kind, state: &str) -> &'static str {
     }
 }
 
-fn doc_desired(d: &Document) -> Desired {
-    let kind = d.kind();
-    let iid = d.iid.unwrap_or_default();
-    let meta_updated = d
+fn desired_document(document: &Document) -> Desired {
+    let kind = document.kind();
+    let iid = document.iid.unwrap_or_default();
+    let meta_updated = document
         .meta
         .as_ref()
         .and_then(|m| m.get("updated_at"))
@@ -94,17 +94,17 @@ fn doc_desired(d: &Document) -> Desired {
         },
         key: iid.to_string(),
         place: Place::Dir {
-            dir: state_dir(kind, &d.state),
-            name: format!("{iid}-{}.md", doc::slug(&d.title)),
+            dir: state_dir(kind, &document.state),
+            name: format!("{iid}-{}.md", doc::slug(&document.title)),
         },
-        text: doc::render(d),
-        base: serde_json::to_string(d).expect("documents serialize"),
+        text: doc::render(document),
+        base: serde_json::to_string(document).expect("documents serialize"),
         remote_updated_at: meta_updated,
     }
 }
 
 fn iids(store: &Store, table: &str) -> Result<Vec<i64>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.connection().prepare(&format!(
         "SELECT iid FROM {table} WHERE deleted_at IS NULL ORDER BY iid"
     ))?;
     let rows = stmt.query_map([], |r| r.get(0))?;
@@ -113,25 +113,25 @@ fn iids(store: &Store, table: &str) -> Result<Vec<i64>> {
 
 fn collect(
     store: &Store,
-    ws_kind: WsKind,
-    opts: BuildOptions,
+    workspace_kind: WsKind,
+    options: BuildOptions,
     report: &mut FilesReport,
 ) -> Result<Vec<Desired>> {
     let mut out = Vec::new();
-    let project = ws_kind == WsKind::Project;
+    let project = workspace_kind == WsKind::Project;
     if project {
         for iid in iids(store, "merge_requests")? {
-            if let Some(d) = build::mr_document(store, iid, opts)? {
-                out.push(doc_desired(&d));
+            if let Some(d) = build::mr_document(store, iid, options)? {
+                out.push(desired_document(&d));
             }
         }
         for iid in iids(store, "issues")? {
-            if let Some(d) = build::issue_document(store, iid, opts)? {
-                out.push(doc_desired(&d));
+            if let Some(d) = build::issue_document(store, iid, options)? {
+                out.push(desired_document(&d));
             }
         }
         let mut stmt = store
-            .conn()
+            .connection()
             .prepare("SELECT slug, format, content FROM wiki_pages ORDER BY slug")?;
         let pages = stmt.query_map([], |r| {
             Ok((
@@ -184,8 +184,8 @@ fn collect(
     Ok(out)
 }
 
-fn rel_str(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Write `text` to `path` atomically, creating parent directories.
@@ -199,12 +199,12 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
     fs::rename(&tmp, path).map_err(err)
 }
 
-/// Copy `text` (the current content of `rel`) to `.gled/backups/<UTC timestamp>/<rel>`.
-pub fn backup(root: &Path, rel: &str, text: &str) -> Result<PathBuf> {
+/// Copy `text` (the current content of `relative`) to `.gled/backups/<UTC timestamp>/<relative>`.
+pub fn backup(root: &Path, relative: &str, text: &str) -> Result<PathBuf> {
     let ts = jiff::Timestamp::now()
         .strftime("%Y%m%dT%H%M%SZ")
         .to_string();
-    let dest = root.join(".gled/backups").join(ts).join(rel);
+    let dest = root.join(".gled/backups").join(ts).join(relative);
     write_atomic(&dest, text)?;
     Ok(dest)
 }
@@ -213,33 +213,36 @@ pub fn backup(root: &Path, rel: &str, text: &str) -> Result<PathBuf> {
 fn merge_into(
     root: &Path,
     store: &Store,
-    row: &DocRow,
+    row: &DocumentRow,
     current: &str,
-    d: &Desired,
+    desired: &Desired,
     target: &Path,
     remote_hash: &str,
     report: &mut FilesReport,
 ) -> Result<()> {
-    let merged: Option<(String, bool)> = match d.kind {
+    let merged: Option<(String, bool)> = match desired.kind {
         "mr" | "issue" => {
-            let kind = if d.kind == "mr" {
+            let kind = if desired.kind == "mr" {
                 doc::Kind::Mr
             } else {
                 doc::Kind::Issue
             };
             let base: Option<Document> = serde_json::from_str(&row.base).ok();
-            let remote: Option<Document> = serde_json::from_str(&d.base).ok();
+            let remote: Option<Document> = serde_json::from_str(&desired.base).ok();
             match (doc::parse(kind, current), base, remote) {
                 (Err(e), _, _) => {
                     report.invalid.push(format!("{}: {e}", row.path));
                     return Ok(());
                 }
                 (Ok(local), Some(base), Some(remote)) => {
-                    let m = crate::merge::merge_docs(&base, &local, &remote);
+                    let m = crate::merge::merge_documents(&base, &local, &remote);
                     for w in &m.warnings {
                         report.warnings.push(format!("{}: {w}", row.path));
                     }
-                    Some((doc::render(&m.doc), crate::merge::doc_has_conflicts(&m.doc)))
+                    Some((
+                        doc::render(&m.doc),
+                        crate::merge::has_conflict_blocks(&m.doc),
+                    ))
                 }
                 _ => None,
             }
@@ -254,7 +257,7 @@ fn merge_into(
             };
             match content(&row.base) {
                 Some(base) => {
-                    let (text, conflict) = crate::merge::merge_text(&base, current, &d.text);
+                    let (text, conflict) = crate::merge::merge_text(&base, current, &desired.text);
                     let mut text = text;
                     if !text.ends_with('\n') {
                         text.push('\n');
@@ -272,18 +275,18 @@ fn merge_into(
     };
     backup(root, &row.path, current)?;
     write_atomic(&root.join(target), &text)?;
-    let new_path = rel_str(target);
+    let new_path = path_text(target);
     if new_path != row.path {
         remove_file(root, &root.join(&row.path))?;
     }
     // With the remote hash the file stays modified, so the next pull merges again (ADR-0008).
-    store.doc_put(&DocRow {
+    store.put_document(&DocumentRow {
         path: new_path.clone(),
-        kind: d.kind.to_string(),
-        key: d.key.clone(),
-        base: d.base.clone(),
+        kind: desired.kind.to_string(),
+        key: desired.key.clone(),
+        base: desired.base.clone(),
         hash: remote_hash.to_string(),
-        remote_updated_at: d.remote_updated_at.clone(),
+        remote_updated_at: desired.remote_updated_at.clone(),
     })?;
     if conflict {
         report.conflicted.push(new_path.clone());
@@ -315,7 +318,7 @@ enum FileState {
     Modified(String),
 }
 
-fn file_state(root: &Path, row: &DocRow) -> Result<FileState> {
+fn file_state(root: &Path, row: &DocumentRow) -> Result<FileState> {
     let path = root.join(&row.path);
     match fs::read(&path) {
         Ok(bytes) if hash(&bytes) == row.hash => Ok(FileState::Unmodified),
@@ -331,18 +334,20 @@ fn file_state(root: &Path, row: &DocRow) -> Result<FileState> {
 pub fn materialize(
     root: &Path,
     store: &Store,
-    ws_kind: WsKind,
-    opts: BuildOptions,
+    workspace_kind: WsKind,
+    options: BuildOptions,
 ) -> Result<FilesReport> {
     let mut report = FilesReport::default();
-    let desired = collect(store, ws_kind, opts, &mut report)?;
+    let desired = collect(store, workspace_kind, options, &mut report)?;
     let mut keep: BTreeSet<(String, String)> = BTreeSet::new();
     for d in desired {
         keep.insert((d.kind.to_string(), d.key.clone()));
         apply(root, store, d, &mut report)?;
     }
-    for row in store.doc_all()? {
-        if keep.contains(&(row.kind.clone(), row.key.clone())) || !managed(&row.kind, ws_kind) {
+    for row in store.documents()? {
+        if keep.contains(&(row.kind.clone(), row.key.clone()))
+            || !managed(&row.kind, workspace_kind)
+        {
             continue;
         }
         match file_state(root, &row)? {
@@ -352,7 +357,7 @@ pub fn materialize(
             )),
             _ => {
                 remove_file(root, &root.join(&row.path))?;
-                store.doc_delete(&row.kind, &row.key)?;
+                store.delete_document(&row.kind, &row.key)?;
                 report.removed += 1;
             }
         }
@@ -360,18 +365,18 @@ pub fn materialize(
     Ok(report)
 }
 
-fn managed(kind: &str, ws_kind: WsKind) -> bool {
-    match ws_kind {
+fn managed(kind: &str, workspace_kind: WsKind) -> bool {
+    match workspace_kind {
         WsKind::Project => true,
         _ => matches!(kind, "labels" | "milestones"),
     }
 }
 
-fn apply(root: &Path, store: &Store, d: Desired, report: &mut FilesReport) -> Result<()> {
-    let new_hash = hash(d.text.as_bytes());
-    let existing = store.doc_get(d.kind, &d.key)?;
+fn apply(root: &Path, store: &Store, desired: Desired, report: &mut FilesReport) -> Result<()> {
+    let new_hash = hash(desired.text.as_bytes());
+    let existing = store.document(desired.kind, &desired.key)?;
     let target_for = |current: Option<&str>| -> PathBuf {
-        match &d.place {
+        match &desired.place {
             Place::Fixed(p) => p.clone(),
             Place::Dir { dir, name } => {
                 let file = current
@@ -385,65 +390,67 @@ fn apply(root: &Path, store: &Store, d: Desired, report: &mut FilesReport) -> Re
             }
         }
     };
-    let row_for = |path: &Path| DocRow {
-        path: rel_str(path),
-        kind: d.kind.to_string(),
-        key: d.key.clone(),
-        base: d.base.clone(),
+    let row_for = |path: &Path| DocumentRow {
+        path: path_text(path),
+        kind: desired.kind.to_string(),
+        key: desired.key.clone(),
+        base: desired.base.clone(),
         hash: new_hash.clone(),
-        remote_updated_at: d.remote_updated_at.clone(),
+        remote_updated_at: desired.remote_updated_at.clone(),
     };
     match existing {
         None => {
             let target = target_for(None);
             let abs = root.join(&target);
             if let Ok(current) = fs::read_to_string(&abs)
-                && current != d.text
+                && current != desired.text
             {
                 report.warnings.push(format!(
                     "{} exists but is not tracked by gled; not overwritten (move it away and pull again)",
-                    rel_str(&target)
+                    path_text(&target)
                 ));
                 return Ok(());
             }
-            write_atomic(&abs, &d.text)?;
-            store.doc_put(&row_for(&target))?;
+            write_atomic(&abs, &desired.text)?;
+            store.put_document(&row_for(&target))?;
             report.written += 1;
         }
         Some(row) => {
             let target = target_for(Some(&row.path));
             match file_state(root, &row)? {
                 FileState::Modified(current) => {
-                    if current == d.text {
-                        store.doc_put(&DocRow {
+                    if current == desired.text {
+                        store.put_document(&DocumentRow {
                             path: row.path.clone(),
                             ..row_for(&target)
                         })?;
                         report.unchanged += 1;
-                    } else if row.base == d.base && rel_str(&target) == row.path {
+                    } else if row.base == desired.base && path_text(&target) == row.path {
                         report.unchanged += 1;
                     } else {
-                        merge_into(root, store, &row, &current, &d, &target, &new_hash, report)?;
+                        merge_into(
+                            root, store, &row, &current, &desired, &target, &new_hash, report,
+                        )?;
                     }
                 }
                 state => {
-                    let moved = rel_str(&target) != row.path;
+                    let moved = path_text(&target) != row.path;
                     let missing = matches!(state, FileState::Missing);
                     if !moved && !missing && row.hash == new_hash {
-                        if row.base != d.base {
-                            store.doc_put(&row_for(&target))?;
+                        if row.base != desired.base {
+                            store.put_document(&row_for(&target))?;
                         }
                         report.unchanged += 1;
                         return Ok(());
                     }
-                    write_atomic(&root.join(&target), &d.text)?;
+                    write_atomic(&root.join(&target), &desired.text)?;
                     if moved {
                         remove_file(root, &root.join(&row.path))?;
                         report.moved += 1;
                     } else {
                         report.written += 1;
                     }
-                    store.doc_put(&row_for(&target))?;
+                    store.put_document(&row_for(&target))?;
                 }
             }
         }

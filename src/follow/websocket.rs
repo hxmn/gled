@@ -35,11 +35,11 @@ pub struct Config {
 }
 
 /// Keep a subscription connection up until `wake` closes. `connected` mirrors its state.
-pub async fn run(cfg: Config, wake: mpsc::Sender<Command>, connected: Arc<AtomicBool>) {
+pub async fn run(config: Config, wake: mpsc::Sender<Command>, connected: Arc<AtomicBool>) {
     let mut backoff = Duration::from_secs(5);
     loop {
         let started = Instant::now();
-        let result = session(&cfg, &wake, &connected).await;
+        let result = session(&config, &wake, &connected).await;
         connected.store(false, Ordering::Relaxed);
         if wake.is_closed() {
             return;
@@ -138,18 +138,18 @@ pub fn classify(text: &str) -> Frame {
     if changed { Frame::Update } else { Frame::Other }
 }
 
-fn tls_config(cfg: &Config) -> Result<rustls::ClientConfig, String> {
+fn tls_config(config: &Config) -> Result<rustls::ClientConfig, String> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;
-    if cfg.insecure {
+    if config.insecure {
         return Ok(builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
             .with_no_client_auth());
     }
-    let extra = match &cfg.ca_file {
+    let extra = match &config.ca_file {
         Some(path) => {
             use rustls::pki_types::CertificateDer;
             use rustls::pki_types::pem::PemObject;
@@ -168,9 +168,9 @@ fn tls_config(cfg: &Config) -> Result<rustls::ClientConfig, String> {
         .with_no_client_auth())
 }
 
-async fn connect(cfg: &Config) -> Result<Box<dyn Io>, String> {
-    let host = cfg.base.host_str().ok_or("no host")?.to_string();
-    let port = cfg.base.port_or_known_default().ok_or("no port")?;
+async fn connect(config: &Config) -> Result<Box<dyn Io>, String> {
+    let host = config.base.host_str().ok_or("no host")?.to_string();
+    let port = config.base.port_or_known_default().ok_or("no port")?;
     let tcp = tokio::time::timeout(
         Duration::from_secs(15),
         tokio::net::TcpStream::connect((host.as_str(), port)),
@@ -178,10 +178,10 @@ async fn connect(cfg: &Config) -> Result<Box<dyn Io>, String> {
     .await
     .map_err(|_| "connect timeout".to_string())?
     .map_err(|e| e.to_string())?;
-    if cfg.base.scheme() != "https" {
+    if config.base.scheme() != "https" {
         return Ok(Box::new(tcp));
     }
-    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(cfg)?));
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(config)?));
     let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| e.to_string())?;
     let tls = connector
         .connect(name, tcp)
@@ -191,21 +191,21 @@ async fn connect(cfg: &Config) -> Result<Box<dyn Io>, String> {
 }
 
 async fn session(
-    cfg: &Config,
+    config: &Config,
     wake: &mpsc::Sender<Command>,
     connected: &AtomicBool,
 ) -> Result<(), String> {
-    let url = cable_url(&cfg.base)?;
+    let url = cable_url(&config.base)?;
     let mut req = url
         .as_str()
         .into_client_request()
         .map_err(|e| e.to_string())?;
     let headers = req.headers_mut();
-    let mut auth = HeaderValue::from_str(&format!("Bearer {}", cfg.token.expose()))
+    let mut auth = HeaderValue::from_str(&format!("Bearer {}", config.token.expose()))
         .map_err(|_| "token is not a valid header".to_string())?;
     auth.set_sensitive(true);
     headers.insert("authorization", auth);
-    let origin = cfg.base.origin().ascii_serialization();
+    let origin = config.base.origin().ascii_serialization();
     if let Ok(o) = HeaderValue::from_str(&origin) {
         headers.insert("origin", o);
     }
@@ -213,7 +213,7 @@ async fn session(
         "user-agent",
         HeaderValue::from_static(concat!("gled/", env!("CARGO_PKG_VERSION"))),
     );
-    let stream = connect(cfg).await?;
+    let stream = connect(config).await?;
     let (mut ws, _) = tokio::time::timeout(
         Duration::from_secs(15),
         tokio_tungstenite::client_async(req, stream),
@@ -242,7 +242,7 @@ async fn session(
         };
         match classify(&text) {
             Frame::Welcome if !subscribed => {
-                for s in subscriptions(&cfg.project_ids) {
+                for s in subscriptions(&config.project_ids) {
                     ws.send(Message::text(s)).await.map_err(|e| e.to_string())?;
                 }
                 subscribed = true;
@@ -314,7 +314,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cable_urls() {
+    fn cable_url_follows_scheme_and_root_path() {
         let u = |s: &str| cable_url(&url::Url::parse(s).unwrap()).unwrap().to_string();
         assert_eq!(
             u("https://gitlab.example.com"),
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn subscribe_commands() {
+    fn each_project_gets_two_subscriptions() {
         let subs = subscriptions(&[1, 2]);
         assert_eq!(subs.len(), 4);
         let v: Value = serde_json::from_str(&subs[0]).unwrap();
@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn frames() {
+    fn frames_are_classified() {
         assert_eq!(classify(r#"{"type":"welcome"}"#), Frame::Welcome);
         assert_eq!(classify(r#"{"type":"ping","message":1}"#), Frame::Ping);
         assert_eq!(

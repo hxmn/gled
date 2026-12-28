@@ -62,7 +62,7 @@ fn set_diff(field: &'static str, base: &[String], local: &[String]) -> Option<Ch
 }
 
 /// Changes from `base` to `local`. `me` is the token user's username (for own-note detection).
-pub fn doc_changes(base: &Document, local: &Document, me: Option<&str>) -> Vec<Change> {
+pub fn document_changes(base: &Document, local: &Document, me: Option<&str>) -> Vec<Change> {
     let mut out = Vec::new();
     macro_rules! field {
         ($f:ident) => {
@@ -138,8 +138,8 @@ pub fn doc_changes(base: &Document, local: &Document, me: Option<&str>) -> Vec<C
     out
 }
 
-fn short(v: &Value) -> String {
-    match v {
+fn short(value: &Value) -> String {
+    match value {
         Value::Null => "none".into(),
         Value::String(s) => format!("{s:?}"),
         other => other.to_string(),
@@ -355,7 +355,7 @@ mod tests {
         l.threads[0].notes[1].body = "his2".into();
         l.new_comments = vec!["hello".into()];
         l.meta = Some(json!({"id": 2}));
-        let ch = doc_changes(&b, &l, Some("me"));
+        let ch = document_changes(&b, &l, Some("me"));
         assert!(ch.contains(&Change::Field {
             field: "title",
             from: json!("T"),
@@ -403,11 +403,11 @@ mod tests {
             s.contains("1 reply") && s.contains("1 new comment") && s.contains("others' comments"),
             "{s}"
         );
-        assert!(doc_changes(&b, &base(), Some("me")).is_empty());
+        assert!(document_changes(&b, &base(), Some("me")).is_empty());
     }
 
     #[test]
-    fn list_changes_by_id() {
+    fn list_entries_are_compared_by_id() {
         let e = |id: Option<i64>, name: &str, color: &str| LabelEntry {
             id,
             name: name.into(),

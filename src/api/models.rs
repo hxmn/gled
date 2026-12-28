@@ -31,7 +31,7 @@ pub struct User {
 
 /// `GET /personal_access_tokens/self` (<https://docs.gitlab.com/api/personal_access_tokens/>).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TokenInfo {
+pub struct TokenDetails {
     #[serde(default)]
     pub id: Option<u64>,
     #[serde(default)]
@@ -49,7 +49,7 @@ pub struct TokenInfo {
     pub revoked: Option<bool>,
 }
 
-impl TokenInfo {
+impl TokenDetails {
     fn has_granular(&self) -> bool {
         match &self.granular_scopes {
             Some(Value::Array(a)) => !a.is_empty(),
@@ -117,6 +117,6 @@ pub struct Group {
 }
 
 /// Deserialize a typed view of a raw API object.
-pub fn typed<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, String> {
-    T::deserialize(v).map_err(|e| e.to_string())
+pub fn typed<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, String> {
+    T::deserialize(value).map_err(|e| e.to_string())
 }

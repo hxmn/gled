@@ -7,7 +7,7 @@ pub mod engine;
 pub mod joblog;
 pub mod plain;
 pub mod tui;
-pub mod ws;
+pub mod websocket;
 
 use std::collections::BTreeSet;
 
@@ -67,8 +67,8 @@ impl Kind {
         }
     }
 
-    pub fn parse(s: &str) -> Option<Kind> {
-        let s = s.trim().to_lowercase();
+    pub fn parse(text: &str) -> Option<Kind> {
+        let s = text.trim().to_lowercase();
         let s = s.strip_suffix('s').unwrap_or(&s);
         Kind::ALL
             .into_iter()
@@ -77,9 +77,9 @@ impl Kind {
 }
 
 /// Parse a comma list of kinds (`mr,issue,job`).
-pub fn parse_kinds(s: &str) -> Result<BTreeSet<Kind>, String> {
+pub fn parse_kinds(text: &str) -> Result<BTreeSet<Kind>, String> {
     let mut out = BTreeSet::new();
-    for part in s.split(',').filter(|p| !p.trim().is_empty()) {
+    for part in text.split(',').filter(|p| !p.trim().is_empty()) {
         out.insert(Kind::parse(part).ok_or_else(|| {
             format!(
                 "unknown event kind {part:?}; known: {}",
@@ -189,8 +189,8 @@ impl Default for Filters {
 }
 
 impl Filters {
-    pub fn accepts(&self, e: &FollowEvent) -> bool {
-        if !self.kinds.contains(&e.kind) || (self.mine && !e.involves_me) {
+    pub fn accepts(&self, event: &FollowEvent) -> bool {
+        if !self.kinds.contains(&event.kind) || (self.mine && !event.involves_me) {
             return false;
         }
         if self.search.is_empty() {
@@ -198,36 +198,39 @@ impl Filters {
         }
         let q = self.search.to_lowercase();
         [
-            e.summary.as_str(),
-            e.project.as_str(),
-            e.reference.as_str(),
-            e.action.as_str(),
-            e.actor.as_deref().unwrap_or(""),
-            e.git_ref.as_deref().unwrap_or(""),
+            event.summary.as_str(),
+            event.project.as_str(),
+            event.reference.as_str(),
+            event.action.as_str(),
+            event.actor.as_deref().unwrap_or(""),
+            event.git_ref.as_deref().unwrap_or(""),
         ]
         .iter()
         .any(|f| f.to_lowercase().contains(&q))
     }
 }
 
-fn s(v: &Value, ptr: &str) -> Option<String> {
-    v.pointer(ptr).and_then(Value::as_str).map(str::to_string)
+fn text_at(value: &Value, pointer: &str) -> Option<String> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
-fn i(v: &Value, ptr: &str) -> Option<i64> {
-    v.pointer(ptr).and_then(Value::as_i64)
+fn int_at(value: &Value, pointer: &str) -> Option<i64> {
+    value.pointer(pointer).and_then(Value::as_i64)
 }
 
-/// First line of `text`, at most `n` characters.
-pub fn excerpt(text: &str, n: usize) -> String {
+/// First line of `text`, at most `max` characters.
+pub fn excerpt(text: &str, max: usize) -> String {
     let line = text
         .lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("")
         .trim();
-    if line.chars().count() > n {
+    if line.chars().count() > max {
         format!(
             "{}…",
-            line.chars().take(n.saturating_sub(1)).collect::<String>()
+            line.chars().take(max.saturating_sub(1)).collect::<String>()
         )
     } else {
         line.to_string()
@@ -245,7 +248,7 @@ pub fn duration(secs: f64) -> String {
 }
 
 /// Context for normalizing API objects.
-pub struct Ctx<'a> {
+pub struct EventContext<'a> {
     pub project: &'a str,
     pub project_id: u64,
     /// GitLab web URL without a trailing slash.
@@ -255,7 +258,7 @@ pub struct Ctx<'a> {
     pub mine: &'a (dyn Fn(Kind, i64) -> bool + Sync),
 }
 
-impl Ctx<'_> {
+impl EventContext<'_> {
     fn is_me(&self, user: Option<&str>) -> bool {
         matches!((self.me, user), (Some(m), Some(u)) if m == u)
     }
@@ -270,14 +273,14 @@ impl Ctx<'_> {
 }
 
 /// A `GET …/events` object as a stream event (`None` for events gled does not show).
-pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
-    let id = i(ev, "/id")?;
-    let at = s(ev, "/created_at")?;
-    let actor = s(ev, "/author/username").or_else(|| s(ev, "/author_username"));
-    let action_name = s(ev, "/action_name").unwrap_or_default();
-    let target_type = s(ev, "/target_type").unwrap_or_default();
-    let title = s(ev, "/target_title").unwrap_or_default();
-    let by_me = c.is_me(actor.as_deref());
+pub fn from_event(cx: &EventContext<'_>, event: &Value) -> Option<FollowEvent> {
+    let id = int_at(event, "/id")?;
+    let at = text_at(event, "/created_at")?;
+    let actor = text_at(event, "/author/username").or_else(|| text_at(event, "/author_username"));
+    let action_name = text_at(event, "/action_name").unwrap_or_default();
+    let target_type = text_at(event, "/target_type").unwrap_or_default();
+    let title = text_at(event, "/target_title").unwrap_or_default();
+    let by_me = cx.is_me(actor.as_deref());
     let who = actor.clone().unwrap_or_else(|| "someone".into());
     let mut e = FollowEvent {
         key: format!("ev:{id}"),
@@ -285,8 +288,8 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
         kind: Kind::Other,
         action: action_name.clone(),
         state: State::Info,
-        project: c.project.to_string(),
-        project_id: c.project_id,
+        project: cx.project.to_string(),
+        project_id: cx.project_id,
         reference: String::new(),
         summary: String::new(),
         actor,
@@ -298,28 +301,28 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
         job_id: None,
         involves_me: by_me,
     };
-    if let Some(push) = ev.get("push_data").filter(|p| p.is_object()) {
-        let r = s(push, "/ref").unwrap_or_default();
-        let n = i(push, "/commit_count").unwrap_or(0);
-        let ref_type = s(push, "/ref_type").unwrap_or_else(|| "branch".into());
+    if let Some(push) = event.get("push_data").filter(|p| p.is_object()) {
+        let r = text_at(push, "/ref").unwrap_or_default();
+        let n = int_at(push, "/commit_count").unwrap_or(0);
+        let ref_type = text_at(push, "/ref_type").unwrap_or_else(|| "branch".into());
         e.kind = Kind::Push;
         e.git_ref = Some(r.clone());
-        e.summary = match (action_name.as_str(), s(push, "/action").as_deref()) {
+        e.summary = match (action_name.as_str(), text_at(push, "/action").as_deref()) {
             ("deleted", _) | (_, Some("removed")) => format!("{who} deleted {ref_type} {r}"),
             ("pushed new", _) | (_, Some("created")) => {
                 format!(
                     "{who} pushed new {ref_type} {r}: {}",
-                    excerpt(&s(push, "/commit_title").unwrap_or_default(), 60)
+                    excerpt(&text_at(push, "/commit_title").unwrap_or_default(), 60)
                 )
             }
             _ => format!(
                 "{who} pushed {n} commit{} to {r}: {}",
                 if n == 1 { "" } else { "s" },
-                excerpt(&s(push, "/commit_title").unwrap_or_default(), 60)
+                excerpt(&text_at(push, "/commit_title").unwrap_or_default(), 60)
             ),
         };
         e.action = "pushed".into();
-        e.url = Some(format!("{}/{}/-/commits/{r}", c.web, c.project));
+        e.url = Some(format!("{}/{}/-/commits/{r}", cx.web, cx.project));
         return Some(e);
     }
     match target_type.as_str() {
@@ -329,7 +332,7 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
             } else {
                 Kind::Issue
             };
-            let iid = i(ev, "/target_iid")?;
+            let iid = int_at(event, "/target_iid")?;
             let sigil = if kind == Kind::Mr { "!" } else { "#" };
             let (action, state) = match action_name.as_str() {
                 "accepted" => ("merged", State::Ok),
@@ -345,28 +348,28 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
             e.iid = Some(iid);
             e.reference = format!("{sigil}{iid}");
             e.summary = format!("{sigil}{iid} {action} by {who}: {}", excerpt(&title, 70));
-            e.url = Some(c.item_url(kind, iid));
-            e.involves_me = by_me || (c.mine)(kind, iid);
+            e.url = Some(cx.item_url(kind, iid));
+            e.involves_me = by_me || (cx.mine)(kind, iid);
         }
         "Note" | "DiscussionNote" | "DiffNote" => {
-            let on = match s(ev, "/note/noteable_type").as_deref() {
+            let on = match text_at(event, "/note/noteable_type").as_deref() {
                 Some("MergeRequest") => Kind::Mr,
                 Some("Issue") => Kind::Issue,
                 _ => return None,
             };
-            let iid = i(ev, "/note/noteable_iid")?;
-            let body = s(ev, "/note/body").unwrap_or_default();
+            let iid = int_at(event, "/note/noteable_iid")?;
+            let body = text_at(event, "/note/body").unwrap_or_default();
             let sigil = if on == Kind::Mr { "!" } else { "#" };
-            let note_id = i(ev, "/note/id").unwrap_or(0);
+            let note_id = int_at(event, "/note/id").unwrap_or(0);
             e.kind = Kind::Comment;
             e.action = "commented".into();
             e.on = Some(on);
             e.iid = Some(iid);
             e.reference = format!("{sigil}{iid}");
             e.summary = format!("{sigil}{iid} {who}: {}", excerpt(&body, 80));
-            e.url = Some(format!("{}#note_{note_id}", c.item_url(on, iid)));
-            let mentioned = c.me.is_some_and(|m| body.contains(&format!("@{m}")));
-            e.involves_me = by_me || mentioned || (c.mine)(on, iid);
+            e.url = Some(format!("{}#note_{note_id}", cx.item_url(on, iid)));
+            let mentioned = cx.me.is_some_and(|m| body.contains(&format!("@{m}")));
+            e.involves_me = by_me || mentioned || (cx.mine)(on, iid);
         }
         "WikiPage::Meta" => {
             e.summary = format!("{who} {action_name} wiki page {}", excerpt(&title, 60));
@@ -376,7 +379,7 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
             e.summary = format!("{who} {action_name} milestone {title}");
         }
         "Project" | "" => {
-            e.summary = format!("{who} {action_name} {}", c.project);
+            e.summary = format!("{who} {action_name} {}", cx.project);
         }
         other => {
             e.summary = format!(
@@ -390,17 +393,21 @@ pub fn from_event(c: &Ctx<'_>, ev: &Value) -> Option<FollowEvent> {
 }
 
 /// A pipeline as a (live, updated-in-place) stream row. `jobs` = (finished, total) if known.
-pub fn from_pipeline(c: &Ctx<'_>, p: &Value, jobs: Option<(usize, usize)>) -> Option<FollowEvent> {
-    let id = i(p, "/id")?;
-    let status = s(p, "/status").unwrap_or_default();
+pub fn from_pipeline(
+    cx: &EventContext<'_>,
+    pipeline: &Value,
+    jobs: Option<(usize, usize)>,
+) -> Option<FollowEvent> {
+    let id = int_at(pipeline, "/id")?;
+    let status = text_at(pipeline, "/status").unwrap_or_default();
     let state = State::from_ci(&status);
-    let r = s(p, "/ref").unwrap_or_default();
-    let actor = s(p, "/user/username");
+    let r = text_at(pipeline, "/ref").unwrap_or_default();
+    let actor = text_at(pipeline, "/user/username");
     let mut summary = format!("#{id} {status} · {r}");
     if let Some((done, total)) = jobs {
         summary.push_str(&format!(" · {done}/{total} jobs"));
     }
-    if let Some(d) = p
+    if let Some(d) = pipeline
         .get("duration")
         .and_then(Value::as_f64)
         .filter(|_| !state.active())
@@ -409,17 +416,17 @@ pub fn from_pipeline(c: &Ctx<'_>, p: &Value, jobs: Option<(usize, usize)>) -> Op
     }
     Some(FollowEvent {
         key: format!("pipeline:{id}"),
-        at: s(p, "/updated_at").or_else(|| s(p, "/created_at"))?,
+        at: text_at(pipeline, "/updated_at").or_else(|| text_at(pipeline, "/created_at"))?,
         kind: Kind::Pipeline,
         action: status,
         state,
-        project: c.project.to_string(),
-        project_id: c.project_id,
+        project: cx.project.to_string(),
+        project_id: cx.project_id,
         reference: format!("#{id}"),
         summary,
-        involves_me: c.is_me(actor.as_deref()),
+        involves_me: cx.is_me(actor.as_deref()),
         actor,
-        url: s(p, "/web_url"),
+        url: text_at(pipeline, "/web_url"),
         git_ref: Some(r),
         iid: None,
         on: None,
@@ -429,22 +436,22 @@ pub fn from_pipeline(c: &Ctx<'_>, p: &Value, jobs: Option<(usize, usize)>) -> Op
 }
 
 /// A job as a (live, updated-in-place) stream row.
-pub fn from_job(c: &Ctx<'_>, j: &Value) -> Option<FollowEvent> {
-    let id = i(j, "/id")?;
-    let status = s(j, "/status").unwrap_or_default();
+pub fn from_job(cx: &EventContext<'_>, job: &Value) -> Option<FollowEvent> {
+    let id = int_at(job, "/id")?;
+    let status = text_at(job, "/status").unwrap_or_default();
     let state = State::from_ci(&status);
-    let name = s(j, "/name").unwrap_or_default();
-    let r = s(j, "/ref").unwrap_or_default();
-    let actor = s(j, "/user/username");
-    let at = s(j, "/finished_at")
-        .or_else(|| s(j, "/started_at"))
-        .or_else(|| s(j, "/created_at"))?;
+    let name = text_at(job, "/name").unwrap_or_default();
+    let r = text_at(job, "/ref").unwrap_or_default();
+    let actor = text_at(job, "/user/username");
+    let at = text_at(job, "/finished_at")
+        .or_else(|| text_at(job, "/started_at"))
+        .or_else(|| text_at(job, "/created_at"))?;
     let mut summary = format!("{name} #{id} {status} · {r}");
-    match j.get("duration").and_then(Value::as_f64) {
+    match job.get("duration").and_then(Value::as_f64) {
         Some(d) => summary.push_str(&format!(" · {}", duration(d))),
         None if state == State::Running => {
             if let Some(started) =
-                s(j, "/started_at").and_then(|t| t.parse::<jiff::Timestamp>().ok())
+                text_at(job, "/started_at").and_then(|t| t.parse::<jiff::Timestamp>().ok())
             {
                 let secs = (jiff::Timestamp::now() - started).get_seconds() as f64;
                 summary.push_str(&format!(" · {}", duration(secs)));
@@ -453,7 +460,7 @@ pub fn from_job(c: &Ctx<'_>, j: &Value) -> Option<FollowEvent> {
         None => {}
     }
     if state == State::Failed
-        && let Some(reason) = s(j, "/failure_reason").filter(|r| r != "script_failure")
+        && let Some(reason) = text_at(job, "/failure_reason").filter(|r| r != "script_failure")
     {
         summary.push_str(&format!(" ({})", reason.replace('_', " ")));
     }
@@ -463,58 +470,59 @@ pub fn from_job(c: &Ctx<'_>, j: &Value) -> Option<FollowEvent> {
         kind: Kind::Job,
         action: status,
         state,
-        project: c.project.to_string(),
-        project_id: c.project_id,
+        project: cx.project.to_string(),
+        project_id: cx.project_id,
         reference: format!("#{id}"),
         summary,
-        involves_me: c.is_me(actor.as_deref()),
+        involves_me: cx.is_me(actor.as_deref()),
         actor,
-        url: s(j, "/web_url"),
+        url: text_at(job, "/web_url"),
         git_ref: Some(r),
         iid: None,
         on: None,
-        pipeline_id: i(j, "/pipeline/id"),
+        pipeline_id: int_at(job, "/pipeline/id"),
         job_id: Some(id),
     })
 }
 
 /// A deployment as a stream row.
-pub fn from_deployment(c: &Ctx<'_>, d: &Value) -> Option<FollowEvent> {
-    let id = i(d, "/id")?;
-    let status = s(d, "/status").unwrap_or_default();
-    let env = s(d, "/environment/name").unwrap_or_else(|| "?".into());
-    let r = s(d, "/ref").unwrap_or_default();
-    let actor = s(d, "/user/username");
+pub fn from_deployment(cx: &EventContext<'_>, deployment: &Value) -> Option<FollowEvent> {
+    let id = int_at(deployment, "/id")?;
+    let status = text_at(deployment, "/status").unwrap_or_default();
+    let env = text_at(deployment, "/environment/name").unwrap_or_else(|| "?".into());
+    let r = text_at(deployment, "/ref").unwrap_or_default();
+    let actor = text_at(deployment, "/user/username");
     Some(FollowEvent {
         key: format!("deploy:{id}"),
-        at: s(d, "/updated_at").or_else(|| s(d, "/created_at"))?,
+        at: text_at(deployment, "/updated_at").or_else(|| text_at(deployment, "/created_at"))?,
         kind: Kind::Deploy,
         action: status.clone(),
         state: State::from_ci(&status),
-        project: c.project.to_string(),
-        project_id: c.project_id,
-        reference: format!("deploy {}", i(d, "/iid").unwrap_or(id)),
+        project: cx.project.to_string(),
+        project_id: cx.project_id,
+        reference: format!("deploy {}", int_at(deployment, "/iid").unwrap_or(id)),
         summary: format!("{env}: {status} · {r}"),
-        involves_me: c.is_me(actor.as_deref()),
+        involves_me: cx.is_me(actor.as_deref()),
         actor,
-        url: s(d, "/environment/external_url"),
+        url: text_at(deployment, "/environment/external_url"),
         git_ref: Some(r),
         iid: None,
         on: None,
         pipeline_id: None,
-        job_id: i(d, "/deployable/id"),
+        job_id: int_at(deployment, "/deployable/id"),
     })
 }
 
 /// `2026-10-22T14:02:29.123Z` -> local `14:02:29`.
-pub fn local_time(ts: &str) -> String {
-    ts.parse::<jiff::Timestamp>()
+pub fn local_time(timestamp: &str) -> String {
+    timestamp
+        .parse::<jiff::Timestamp>()
         .map(|t| {
             t.to_zoned(jiff::tz::TimeZone::system())
                 .strftime("%H:%M:%S")
                 .to_string()
         })
-        .unwrap_or_else(|_| ts.chars().take(19).collect())
+        .unwrap_or_else(|_| timestamp.chars().take(19).collect())
 }
 
 #[cfg(test)]
@@ -529,8 +537,8 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
     }
 
-    fn ctx<'a>(mine: &'a (dyn Fn(Kind, i64) -> bool + Sync)) -> Ctx<'a> {
-        Ctx {
+    fn event_context<'a>(mine: &'a (dyn Fn(Kind, i64) -> bool + Sync)) -> EventContext<'a> {
+        EventContext {
             project: "gled-e2e/web",
             project_id: 1,
             web: "https://gitlab.example.com",
@@ -542,7 +550,7 @@ mod tests {
     #[test]
     fn normalizes_every_captured_event() {
         let no = |_: Kind, _: i64| false;
-        let c = ctx(&no);
+        let c = event_context(&no);
         let events = fixture("events_all.json");
         let out: Vec<FollowEvent> = events
             .as_array()
@@ -589,9 +597,9 @@ mod tests {
     #[test]
     fn mentions_and_items_involve_me() {
         let mine = |k: Kind, iid: i64| k == Kind::Issue && iid == 3;
-        let c = Ctx {
+        let c = EventContext {
             me: Some("alice"),
-            ..ctx(&mine)
+            ..event_context(&mine)
         };
         let note = json!({"id": 1, "created_at": "2026-10-22T00:00:00Z", "action_name": "commented on", "target_type": "Note",
             "author": {"username": "bob"}, "note": {"id": 9, "body": "hey @alice look", "noteable_type": "MergeRequest", "noteable_iid": 5}});
@@ -604,9 +612,9 @@ mod tests {
     }
 
     #[test]
-    fn ci_rows() {
+    fn pipelines_and_jobs_become_events() {
         let no = |_: Kind, _: i64| false;
-        let c = ctx(&no);
+        let c = event_context(&no);
         let p = &fixture("pipeline_6.json");
         let e = from_pipeline(&c, p, Some((1, 2))).unwrap();
         assert_eq!(e.key, format!("pipeline:{}", p["id"]));
@@ -621,11 +629,11 @@ mod tests {
     }
 
     #[test]
-    fn filters_and_kinds() {
+    fn filters_accept_by_kind_and_search() {
         assert_eq!(parse_kinds("mr, issues,Job").unwrap().len(), 3);
         assert!(parse_kinds("bogus").is_err());
         let no = |_: Kind, _: i64| false;
-        let c = ctx(&no);
+        let c = event_context(&no);
         let ev = from_event(&c, &fixture("events_all.json")[0]).unwrap();
         let mut f = Filters::default();
         assert!(f.accepts(&ev));

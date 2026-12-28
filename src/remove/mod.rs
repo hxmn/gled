@@ -10,19 +10,21 @@ use crate::api::Client;
 use crate::api::endpoints::write as w;
 use crate::store::Store;
 
-fn ts(v: &Value, k: &str) -> Option<jiff::Timestamp> {
-    v.get(k)
+fn time_at(value: &Value, key: &str) -> Option<jiff::Timestamp> {
+    value
+        .get(key)
         .and_then(Value::as_str)
         .and_then(|s| s.parse().ok())
 }
 
-fn glob(p: Option<&str>) -> Result<Option<GlobMatcher>, String> {
-    p.map(|g| {
-        Glob::new(g)
-            .map(|g| g.compile_matcher())
-            .map_err(|e| format!("invalid glob {g:?}: {e}"))
-    })
-    .transpose()
+fn glob(pattern: Option<&str>) -> Result<Option<GlobMatcher>, String> {
+    pattern
+        .map(|g| {
+            Glob::new(g)
+                .map(|g| g.compile_matcher())
+                .map_err(|e| format!("invalid glob {g:?}: {e}"))
+        })
+        .transpose()
 }
 
 struct RefFilter {
@@ -31,8 +33,8 @@ struct RefFilter {
 }
 
 impl RefFilter {
-    fn new(p: Option<&str>) -> Result<Option<Self>, String> {
-        let Some(p) = p else { return Ok(None) };
+    fn new(pattern: Option<&str>) -> Result<Option<Self>, String> {
+        let Some(p) = pattern else { return Ok(None) };
         let (negate, pat) = match p.strip_prefix('!') {
             Some(rest) => (true, rest),
             None => (false, p),
@@ -48,7 +50,7 @@ impl RefFilter {
 
 /// Artifact selection options.
 #[derive(Debug, Clone)]
-pub struct ArtifactOpts {
+pub struct ArtifactOptions {
     pub cutoff: jiff::Timestamp,
     pub keep_latest_per_ref: bool,
     pub ref_glob: Option<String>,
@@ -96,9 +98,12 @@ fn has_artifacts(job: &Value) -> bool {
 }
 
 /// Pick the jobs whose artifacts should be deleted.
-pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactSelection, String> {
-    let ref_glob = RefFilter::new(opts.ref_glob.as_deref())?;
-    let job_glob = glob(opts.job_glob.as_deref())?;
+pub fn select_artifacts(
+    jobs: &[Value],
+    options: &ArtifactOptions,
+) -> Result<ArtifactSelection, String> {
+    let ref_glob = RefFilter::new(options.ref_glob.as_deref())?;
+    let job_glob = glob(options.job_glob.as_deref())?;
     let mut latest: BTreeMap<String, i64> = BTreeMap::new();
     for j in jobs {
         let p = &j["pipeline"];
@@ -114,9 +119,9 @@ pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactS
         if !has_artifacts(j) {
             continue;
         }
-        let when = ts(j, "finished_at").or_else(|| ts(j, "created_at"));
+        let when = time_at(j, "finished_at").or_else(|| time_at(j, "created_at"));
         let Some(when) = when else { continue };
-        if when >= opts.cutoff {
+        if when >= options.cutoff {
             continue;
         }
         let git_ref = j["ref"].as_str().unwrap_or_default().to_string();
@@ -131,7 +136,7 @@ pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactS
         let pipeline_id = j["pipeline"]["id"].as_i64().unwrap_or_default();
         let size = artifact_size(j);
         let pref = j["pipeline"]["ref"].as_str().unwrap_or(&git_ref);
-        if opts.keep_latest_per_ref && latest.get(pref) == Some(&pipeline_id) {
+        if options.keep_latest_per_ref && latest.get(pref) == Some(&pipeline_id) {
             sel.kept_latest += 1;
             sel.kept_latest_size += size;
             continue;
@@ -150,7 +155,7 @@ pub fn select_artifacts(jobs: &[Value], opts: &ArtifactOpts) -> Result<ArtifactS
 
 /// Package selection options.
 #[derive(Debug, Clone)]
-pub struct PackageOpts {
+pub struct PackageOptions {
     pub cutoff: jiff::Timestamp,
     pub keep_latest: usize,
     pub name_glob: Option<String>,
@@ -204,12 +209,12 @@ impl PackageSelection {
 }
 
 impl PackageIssue {
-    fn new(c: &PackageCandidate, error: String) -> Self {
+    fn new(candidate: &PackageCandidate, error: String) -> Self {
         Self {
-            package_id: c.package_id,
-            name: c.name.clone(),
-            version: c.version.clone(),
-            status: c.status.clone(),
+            package_id: candidate.package_id,
+            name: candidate.name.clone(),
+            version: candidate.version.clone(),
+            status: candidate.status.clone(),
             error,
         }
     }
@@ -217,10 +222,11 @@ impl PackageIssue {
 
 /// The ref of the pipeline that built a package: `pipeline.ref`, else the deprecated
 /// `pipelines[0].ref`.
-pub fn package_ref(p: &Value) -> Option<&str> {
-    p.pointer("/pipeline/ref")
+pub fn package_ref(package: &Value) -> Option<&str> {
+    package
+        .pointer("/pipeline/ref")
         .and_then(Value::as_str)
-        .or_else(|| p.pointer("/pipelines/0/ref").and_then(Value::as_str))
+        .or_else(|| package.pointer("/pipelines/0/ref").and_then(Value::as_str))
 }
 
 /// Concatenate package listings, dropping repeated ids (first one wins).
@@ -234,12 +240,15 @@ pub fn merge_by_id(lists: Vec<Vec<Value>>) -> Vec<Value> {
 }
 
 /// Pick package versions to delete (sizes are filled in later from package files).
-pub fn select_packages(pkgs: &[Value], opts: &PackageOpts) -> Result<PackageSelection, String> {
-    let name_glob = glob(opts.name_glob.as_deref())?;
-    let ref_glob = RefFilter::new(opts.ref_glob.as_deref())?;
+pub fn select_packages(
+    packages: &[Value],
+    options: &PackageOptions,
+) -> Result<PackageSelection, String> {
+    let name_glob = glob(options.name_glob.as_deref())?;
+    let ref_glob = RefFilter::new(options.ref_glob.as_deref())?;
     let mut groups: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
     let mut sel = PackageSelection::default();
-    for p in pkgs {
+    for p in packages {
         let name = p["name"].as_str().unwrap_or_default().to_string();
         if name_glob.as_ref().is_some_and(|g| !g.is_match(&name)) {
             continue;
@@ -254,16 +263,16 @@ pub fn select_packages(pkgs: &[Value], opts: &PackageOpts) -> Result<PackageSele
         groups.entry((ty, name)).or_default().push(p);
     }
     for ((ty, name), mut versions) in groups {
-        versions.sort_by_key(|p| std::cmp::Reverse((ts(p, "created_at"), p["id"].as_i64())));
+        versions.sort_by_key(|p| std::cmp::Reverse((time_at(p, "created_at"), p["id"].as_i64())));
         for (i, p) in versions.iter().enumerate() {
-            if i < opts.keep_latest {
+            if i < options.keep_latest {
                 sel.kept_latest += 1;
                 continue;
             }
-            let Some(created) = ts(p, "created_at") else {
+            let Some(created) = time_at(p, "created_at") else {
                 continue;
             };
-            if created >= opts.cutoff {
+            if created >= options.cutoff {
                 continue;
             }
             let git_ref = package_ref(p);
@@ -298,7 +307,7 @@ pub struct Deleted {
 }
 
 fn oplog(store: &Store, entity: &str, request: &str, result: &str) {
-    let _ = store.conn().execute(
+    let _ = store.connection().execute(
         "INSERT INTO oplog (at, command, entity, request, result) VALUES (?1, 'remove', ?2, ?3, ?4)",
         rusqlite::params![jiff::Timestamp::now().to_string(), entity, request, result],
     );
@@ -364,21 +373,27 @@ async fn delete_all(
 pub async fn delete_artifacts(
     client: &Client,
     store: &Store,
-    pid: u64,
-    c: &[ArtifactCandidate],
+    project_id: u64,
+    candidates: &[ArtifactCandidate],
     on_item: OnItem<'_>,
 ) -> Deleted {
-    let items = c
+    let items = candidates
         .iter()
-        .map(|a| (a.job_id, a.size, w::delete_job_artifacts(pid, a.job_id)))
+        .map(|a| {
+            (
+                a.job_id,
+                a.size,
+                w::delete_job_artifacts(project_id, a.job_id),
+            )
+        })
         .collect();
     let (out, ok) = delete_all(client, store, "artifacts", items, on_item).await;
     for id in ok {
-        let _ = store.conn().execute(
+        let _ = store.connection().execute(
             "DELETE FROM job_artifacts WHERE job_id = ?1 AND file_type <> 'trace'",
             [id],
         );
-        let _ = store.conn().execute(
+        let _ = store.connection().execute(
             "UPDATE jobs SET artifacts_size = (SELECT COALESCE(SUM(size), 0) FROM job_artifacts WHERE job_id = ?1 AND file_type <> 'trace') WHERE id = ?1",
             [id],
         );
@@ -389,18 +404,24 @@ pub async fn delete_artifacts(
 pub async fn delete_packages(
     client: &Client,
     store: &Store,
-    pid: u64,
-    c: &[PackageCandidate],
+    project_id: u64,
+    candidates: &[PackageCandidate],
     on_item: OnItem<'_>,
 ) -> Deleted {
-    let items = c
+    let items = candidates
         .iter()
-        .map(|p| (p.package_id, p.size, w::delete_package(pid, p.package_id)))
+        .map(|p| {
+            (
+                p.package_id,
+                p.size,
+                w::delete_package(project_id, p.package_id),
+            )
+        })
         .collect();
     let (out, ok) = delete_all(client, store, "package", items, on_item).await;
     for id in ok {
         let _ = store
-            .conn()
+            .connection()
             .execute("DELETE FROM packages WHERE id = ?1", [id]);
     }
     out
@@ -409,7 +430,7 @@ pub async fn delete_packages(
 /// Package sizes recorded by the last `gled pull` (sum of the package's file sizes), by id.
 pub fn local_package_sizes(store: &Store) -> crate::store::Result<HashMap<i64, u64>> {
     let mut stmt = store
-        .conn()
+        .connection()
         .prepare("SELECT id, size FROM packages WHERE size IS NOT NULL")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
     let mut out = HashMap::new();
@@ -435,14 +456,14 @@ pub struct SizeSource {
 /// `sel.gone`, any other error leaves its size at 0 and records it in `sel.size_unknown`.
 pub async fn package_sizes(
     client: &Client,
-    pid: u64,
-    sel: &mut PackageSelection,
+    project_id: u64,
+    selection: &mut PackageSelection,
     known: &HashMap<i64, u64>,
     on_item: OnItem<'_>,
 ) -> SizeSource {
     let mut src = SizeSource::default();
     let mut set = tokio::task::JoinSet::new();
-    for (idx, p) in sel.candidates.iter_mut().enumerate() {
+    for (idx, p) in selection.candidates.iter_mut().enumerate() {
         if let Some(&size) = known.get(&p.package_id) {
             p.size = size;
             src.local += 1;
@@ -450,7 +471,7 @@ pub async fn package_sizes(
             continue;
         }
         let client = client.clone();
-        let req = crate::api::endpoints::data::package_files(pid, p.package_id);
+        let req = crate::api::endpoints::read::package_files(project_id, p.package_id);
         set.spawn(async move { (idx, client.pager(req).all().await) });
     }
     let mut gone = BTreeSet::new();
@@ -460,28 +481,30 @@ pub async fn package_sizes(
         let Ok((idx, files)) = joined else {
             continue;
         };
-        let c = &mut sel.candidates[idx];
+        let c = &mut selection.candidates[idx];
         match files {
             Ok(files) => {
                 c.size = files.iter().filter_map(|f| f["size"].as_u64()).sum();
                 src.fetched += 1;
             }
             Err(e) if e.is_not_found() => {
-                sel.gone.push(PackageIssue::new(c, e.to_string()));
+                selection.gone.push(PackageIssue::new(c, e.to_string()));
                 gone.insert(idx);
             }
-            Err(e) => sel.size_unknown.push(PackageIssue::new(c, e.to_string())),
+            Err(e) => selection
+                .size_unknown
+                .push(PackageIssue::new(c, e.to_string())),
         }
     }
     if !gone.is_empty() {
         let mut idx = 0;
-        sel.candidates.retain(|_| {
+        selection.candidates.retain(|_| {
             idx += 1;
             !gone.contains(&(idx - 1))
         });
     }
-    sel.gone.sort_by_key(|g| g.package_id);
-    sel.size_unknown.sort_by_key(|g| g.package_id);
+    selection.gone.sort_by_key(|g| g.package_id);
+    selection.size_unknown.sort_by_key(|g| g.package_id);
     src
 }
 
@@ -511,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn artifact_selection_rules() {
+    fn artifacts_are_selected_by_age_and_latest_pipeline() {
         let jobs = vec![
             job(
                 1,
@@ -561,7 +584,7 @@ mod tests {
             json!({"id": 6, "name": "x", "ref": "main", "finished_at": null, "created_at": "2026-08-01T00:00:00Z",
                    "pipeline": {"id": 5, "ref": "main", "status": "failed"}, "artifacts": [{"file_type": "junit", "size": 9}]}),
         ];
-        let opts = ArtifactOpts {
+        let opts = ArtifactOptions {
             cutoff: cutoff(),
             keep_latest_per_ref: true,
             ref_glob: None,
@@ -573,17 +596,17 @@ mod tests {
         assert_eq!(s.candidates[0].size, 100, "trace size excluded");
         assert_eq!((s.kept_latest, s.kept_latest_size), (1, 200));
 
-        let all = ArtifactOpts {
+        let all = ArtifactOptions {
             keep_latest_per_ref: false,
             ..opts.clone()
         };
         assert_eq!(select_artifacts(&jobs, &all).unwrap().candidates.len(), 4);
-        let feat = ArtifactOpts {
+        let feat = ArtifactOptions {
             ref_glob: Some("feat*".into()),
             ..opts.clone()
         };
         assert_eq!(select_artifacts(&jobs, &feat).unwrap().candidates.len(), 1);
-        let tests = ArtifactOpts {
+        let tests = ArtifactOptions {
             job_glob: Some("test".into()),
             ..opts
         };
@@ -596,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn package_selection_rules() {
+    fn packages_are_selected_by_age_and_latest_version() {
         let p = |id: i64, name: &str, ty: &str, v: &str, at: &str| json!({"id": id, "name": name, "package_type": ty, "version": v, "created_at": at});
         let pkgs = vec![
             p(1, "tool", "generic", "1.0", "2026-08-01T00:00:00Z"),
@@ -605,7 +628,7 @@ mod tests {
             p(4, "tool", "npm", "1.0", "2026-08-01T00:00:00Z"),
             p(5, "lib", "generic", "0.1", "2026-08-01T00:00:00Z"),
         ];
-        let opts = PackageOpts {
+        let opts = PackageOptions {
             cutoff: cutoff(),
             keep_latest: 1,
             name_glob: None,
@@ -615,7 +638,7 @@ mod tests {
         let ids: BTreeSet<i64> = s.candidates.iter().map(|c| c.package_id).collect();
         assert_eq!(ids, BTreeSet::from([1, 2]));
         assert_eq!(s.kept_latest, 3);
-        let none_kept = PackageOpts {
+        let none_kept = PackageOptions {
             keep_latest: 0,
             ..opts.clone()
         };
@@ -623,7 +646,7 @@ mod tests {
             select_packages(&pkgs, &none_kept).unwrap().candidates.len(),
             4
         );
-        let lib = PackageOpts {
+        let lib = PackageOptions {
             keep_latest: 0,
             name_glob: Some("lib".into()),
             ..opts
@@ -631,12 +654,12 @@ mod tests {
         assert_eq!(select_packages(&pkgs, &lib).unwrap().candidates.len(), 1);
     }
 
-    fn ids(s: &PackageSelection) -> BTreeSet<i64> {
-        s.candidates.iter().map(|c| c.package_id).collect()
+    fn ids(selection: &PackageSelection) -> BTreeSet<i64> {
+        selection.candidates.iter().map(|c| c.package_id).collect()
     }
 
     #[test]
-    fn package_ref_filter() {
+    fn packages_are_filtered_by_pipeline_ref() {
         let p = |id: i64, at: &str, pipeline: Value| {
             let mut v = json!({"id": id, "name": "tool", "package_type": "generic",
                 "version": format!("1.{id}"), "created_at": at, "status": "default"});
@@ -670,7 +693,7 @@ mod tests {
                 json!({"pipeline": {"ref": "feature/c"}}),
             ),
         ];
-        let opts = |r: Option<&str>| PackageOpts {
+        let opts = |r: Option<&str>| PackageOptions {
             cutoff: cutoff(),
             keep_latest: 1,
             name_glob: None,
@@ -708,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn artifact_ref_negation() {
+    fn exclamation_mark_inverts_the_ref_filter() {
         let jobs = vec![
             job(
                 1,
@@ -729,7 +752,7 @@ mod tests {
                 &[("archive", 5)],
             ),
         ];
-        let opts = ArtifactOpts {
+        let opts = ArtifactOptions {
             cutoff: cutoff(),
             keep_latest_per_ref: false,
             ref_glob: Some("!main".into()),

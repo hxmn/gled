@@ -8,25 +8,25 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use super::{
-    Ctx, GroupReport, Result, Step, SyncError, ago, day_before, due, later, minus_minutes,
+    GroupReport, PullContext, Result, Step, SyncError, ago, day_before, due, later, minus_minutes,
 };
 use crate::api::Request;
-use crate::api::endpoints::data as ep;
-use crate::store::data::{self, Noteable};
+use crate::api::endpoints::read as ep;
+use crate::store::mirror::{self, Noteable};
 
 const PER_ITEM_CONCURRENCY: usize = 16;
 
-async fn fetch_all(ctx: &Ctx, req: Request) -> Result<Vec<Value>> {
-    Ok(ctx.client.pager(req).all().await?)
+async fn fetch_all(cx: &PullContext, request: Request) -> Result<Vec<Value>> {
+    Ok(cx.client.pager(request).all().await?)
 }
 
-async fn listing(ctx: &Ctx, group: &str, req: Request) -> Result<Vec<Value>> {
-    let mut pager = ctx.client.pager(req);
+async fn listing(cx: &PullContext, group: &str, request: Request) -> Result<Vec<Value>> {
+    let mut pager = cx.client.pager(request);
     let mut out = Vec::new();
-    ctx.step(Step::Listed { group, items: 0 });
+    cx.step(Step::Listed { group, items: 0 });
     while let Some(page) = pager.next_page().await? {
         out.extend(page);
-        ctx.step(Step::Listed {
+        cx.step(Step::Listed {
             group,
             items: out.len(),
         });
@@ -34,8 +34,8 @@ async fn listing(ctx: &Ctx, group: &str, req: Request) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-async fn fetch_optional(ctx: &Ctx, req: Request) -> Result<Option<Vec<Value>>> {
-    match ctx.client.pager(req).all().await {
+async fn fetch_optional(cx: &PullContext, request: Request) -> Result<Option<Vec<Value>>> {
+    match cx.client.pager(request).all().await {
         Ok(v) => Ok(Some(v)),
         Err(e) if matches!(e.status().map(|s| s.as_u16()), Some(403 | 404)) => {
             tracing::debug!("unavailable: {e}");
@@ -97,7 +97,7 @@ fn max_updated(items: &[Value]) -> Option<String> {
 fn users_of(items: &[Value]) -> Vec<Value> {
     let mut users = Vec::new();
     for v in items {
-        data::collect_users(v, &mut users);
+        mirror::collect_users(v, &mut users);
     }
     users
 }
@@ -110,8 +110,8 @@ pub(crate) struct CommentTargets {
     warning: Option<String>,
 }
 
-async fn comment_targets(ctx: &Ctx) -> CommentTargets {
-    let db = ctx.db.clone();
+async fn comment_targets(cx: &PullContext) -> CommentTargets {
+    let db = cx.db.clone();
     let wm = db
         .run(|s| {
             // The earlier watermark covers the events of both groups (ADR-0015).
@@ -126,7 +126,7 @@ async fn comment_targets(ctx: &Ctx) -> CommentTargets {
     let Some(after) = wm.as_deref().and_then(day_before) else {
         return CommentTargets::default();
     };
-    match fetch_optional(ctx, ep::comment_events(ctx.pid, &after)).await {
+    match fetch_optional(cx, ep::comment_events(cx.project_id, &after)).await {
         Ok(Some(events)) => {
             let mut t = CommentTargets::default();
             for e in events {
@@ -161,18 +161,18 @@ async fn comment_targets(ctx: &Ctx) -> CommentTargets {
     }
 }
 
-pub(crate) async fn run_all(ctx: Arc<Ctx>) -> Vec<GroupReport> {
-    let targets = if ctx.opts.wants("mrs") || ctx.opts.wants("issues") {
-        comment_targets(&ctx).await
+pub(crate) async fn run_all(cx: Arc<PullContext>) -> Vec<GroupReport> {
+    let targets = if cx.options.wants("mrs") || cx.options.wants("issues") {
+        comment_targets(&cx).await
     } else {
         CommentTargets::default()
     };
     let mut set: JoinSet<GroupReport> = JoinSet::new();
     for &name in super::GROUPS {
-        if !ctx.opts.wants(name) {
+        if !cx.options.wants(name) {
             continue;
         }
-        let c = ctx.clone();
+        let c = cx.clone();
         let t = targets.clone();
         set.spawn(async move {
             c.step(Step::Start(name));
@@ -180,14 +180,20 @@ pub(crate) async fn run_all(ctx: Arc<Ctx>) -> Vec<GroupReport> {
                 "project" => project(&c).await,
                 "members" => members(&c).await,
                 "labels" => {
-                    replace_simple(&c, "labels", ep::labels(c.pid), data::replace_labels).await
+                    replace_simple(
+                        &c,
+                        "labels",
+                        ep::labels(c.project_id),
+                        mirror::replace_labels,
+                    )
+                    .await
                 }
                 "milestones" => {
                     replace_simple(
                         &c,
                         "milestones",
-                        ep::milestones(c.pid),
-                        data::replace_milestones,
+                        ep::milestones(c.project_id),
+                        mirror::replace_milestones,
                     )
                     .await
                 }
@@ -201,8 +207,8 @@ pub(crate) async fn run_all(ctx: Arc<Ctx>) -> Vec<GroupReport> {
                     replace_simple(
                         &c,
                         "environments",
-                        ep::environments(c.pid),
-                        data::replace_environments,
+                        ep::environments(c.project_id),
+                        mirror::replace_environments,
                     )
                     .await
                 }
@@ -210,8 +216,8 @@ pub(crate) async fn run_all(ctx: Arc<Ctx>) -> Vec<GroupReport> {
                     replace_simple(
                         &c,
                         "schedules",
-                        ep::schedules(c.pid),
-                        data::replace_schedules,
+                        ep::schedules(c.project_id),
+                        mirror::replace_schedules,
                     )
                     .await
                 }
@@ -230,14 +236,14 @@ pub(crate) async fn run_all(ctx: Arc<Ctx>) -> Vec<GroupReport> {
             Err(e) => reports.push(GroupReport::failed("internal", &SyncError::from(e))),
         }
     }
-    if ctx.opts.artifacts || ctx.opts.packages {
-        ctx.step(Step::Start("blobs"));
+    if cx.options.artifacts || cx.options.packages {
+        cx.step(Step::Start("blobs"));
         reports.push(
-            super::root::blobs(&ctx)
+            super::root::blobs(&cx)
                 .await
                 .unwrap_or_else(|e| GroupReport::failed("blobs", &e)),
         );
-        ctx.step(Step::Done("blobs"));
+        cx.step(Step::Done("blobs"));
     }
     let order = |g: &str| {
         super::GROUPS
@@ -249,13 +255,13 @@ pub(crate) async fn run_all(ctx: Arc<Ctx>) -> Vec<GroupReport> {
     reports
 }
 
-async fn project(ctx: &Ctx) -> Result<GroupReport> {
-    let raw = ctx
+async fn project(cx: &PullContext) -> Result<GroupReport> {
+    let raw = cx
         .client
-        .send(&Request::get(format!("projects/{}", ctx.pid)))
+        .send(&Request::get(format!("projects/{}", cx.project_id)))
         .await?
         .body;
-    ctx.db
+    cx.db
         .run(move |s| {
             s.set_project(&raw)?;
             s.set_synced("project", None, false)?;
@@ -265,12 +271,12 @@ async fn project(ctx: &Ctx) -> Result<GroupReport> {
     Ok(GroupReport::ok("project", 1))
 }
 
-async fn members(ctx: &Ctx) -> Result<GroupReport> {
-    let all = fetch_all(ctx, ep::members_all(ctx.pid)).await?;
+async fn members(cx: &PullContext) -> Result<GroupReport> {
+    let all = fetch_all(cx, ep::members_all(cx.project_id)).await?;
     let n = all.len();
-    ctx.db
-        .tx(move |c| {
-            data::replace_members(c, &all)?;
+    cx.db
+        .transact(move |c| {
+            mirror::replace_members(c, &all)?;
             Ok(())
         })
         .await?;
@@ -278,33 +284,33 @@ async fn members(ctx: &Ctx) -> Result<GroupReport> {
 }
 
 async fn replace_simple(
-    ctx: &Ctx,
+    cx: &PullContext,
     group: &'static str,
-    req: Request,
+    request: Request,
     write: fn(&rusqlite::Connection, &[Value]) -> crate::store::Result<()>,
 ) -> Result<GroupReport> {
-    let all = fetch_all(ctx, req).await?;
+    let all = fetch_all(cx, request).await?;
     let n = all.len();
-    ctx.db
-        .tx(move |c| {
-            data::upsert_users(c, &users_of(&all))?;
+    cx.db
+        .transact(move |c| {
+            mirror::upsert_users(c, &users_of(&all))?;
             write(c, &all)?;
             Ok(())
         })
         .await?;
-    ctx.db
+    cx.db
         .run(move |s| Ok(s.set_synced(group, None, false)?))
         .await?;
     Ok(GroupReport::ok(group, n))
 }
 
-async fn repo(ctx: &Ctx) -> Result<GroupReport> {
+async fn repo(cx: &PullContext) -> Result<GroupReport> {
     let (branches, tags, pb, pt, releases) = tokio::join!(
-        fetch_all(ctx, ep::branches(ctx.pid)),
-        fetch_all(ctx, ep::tags(ctx.pid)),
-        fetch_optional(ctx, ep::protected_branches(ctx.pid)),
-        fetch_optional(ctx, ep::protected_tags(ctx.pid)),
-        fetch_optional(ctx, ep::releases(ctx.pid)),
+        fetch_all(cx, ep::branches(cx.project_id)),
+        fetch_all(cx, ep::tags(cx.project_id)),
+        fetch_optional(cx, ep::protected_branches(cx.project_id)),
+        fetch_optional(cx, ep::protected_tags(cx.project_id)),
+        fetch_optional(cx, ep::releases(cx.project_id)),
     );
     let (branches, tags) = (branches?, tags?);
     let (pb, pt, releases) = (
@@ -320,58 +326,63 @@ async fn repo(ctx: &Ctx) -> Result<GroupReport> {
         releases.len()
     );
     let n = branches.len() + tags.len() + releases.len();
-    ctx.db
-        .tx(move |c| {
-            data::replace_branches(c, &branches)?;
-            data::replace_tags(c, &tags)?;
-            data::replace_protected(c, "branch", &pb)?;
-            data::replace_protected(c, "tag", &pt)?;
-            data::upsert_users(c, &users_of(&releases))?;
-            data::replace_releases(c, &releases)?;
+    cx.db
+        .transact(move |c| {
+            mirror::replace_branches(c, &branches)?;
+            mirror::replace_tags(c, &tags)?;
+            mirror::replace_protected(c, "branch", &pb)?;
+            mirror::replace_protected(c, "tag", &pt)?;
+            mirror::upsert_users(c, &users_of(&releases))?;
+            mirror::replace_releases(c, &releases)?;
             Ok(())
         })
         .await?;
     Ok(GroupReport::ok("repo", n).detail(detail))
 }
 
-async fn wiki(ctx: &Ctx) -> Result<GroupReport> {
-    let Some(pages) = fetch_optional(ctx, ep::wikis(ctx.pid)).await? else {
+async fn wiki(cx: &PullContext) -> Result<GroupReport> {
+    let Some(pages) = fetch_optional(cx, ep::wikis(cx.project_id)).await? else {
         return Ok(GroupReport::skipped(
             "wiki",
             "wiki disabled or not accessible",
         ));
     };
     let n = pages.len();
-    ctx.db
-        .tx(move |c| {
-            data::replace_wiki(c, &pages)?;
+    cx.db
+        .transact(move |c| {
+            mirror::replace_wiki(c, &pages)?;
             Ok(())
         })
         .await?;
     Ok(GroupReport::ok("wiki", n))
 }
 
-async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Result<GroupReport> {
+async fn noteables(
+    cx: &PullContext,
+    kind: Noteable,
+    targets: &CommentTargets,
+) -> Result<GroupReport> {
     let (group, resource, table) = match kind {
         Noteable::MergeRequest => ("mrs", "merge_requests", "merge_requests"),
         Noteable::Issue => ("issues", "issues", "issues"),
     };
-    let (wm, last_reconcile) = ctx
+    let (wm, last_reconcile) = cx
         .db
         .run(move |s| Ok((s.watermark(resource)?, s.last_reconcile(resource)?)))
         .await?;
-    let reconcile =
-        ctx.opts.full || wm.is_none() || due(last_reconcile.as_deref(), ctx.opts.reconcile_every);
+    let reconcile = cx.options.full
+        || wm.is_none()
+        || due(last_reconcile.as_deref(), cx.options.reconcile_every);
     let since = if reconcile {
         None
     } else {
         wm.as_deref().and_then(|w| minus_minutes(w, 5))
     };
     let req = match kind {
-        Noteable::MergeRequest => ep::merge_requests(ctx.pid, "all", since.as_deref()),
-        Noteable::Issue => ep::issues(ctx.pid, "all", since.as_deref()),
+        Noteable::MergeRequest => ep::merge_requests(cx.project_id, "all", since.as_deref()),
+        Noteable::Issue => ep::issues(cx.project_id, "all", since.as_deref()),
     };
-    let listed = listing(ctx, group, req).await?;
+    let listed = listing(cx, group, req).await?;
     let new_wm = later(wm.clone(), max_updated(&listed));
     let n_listed = listed.len();
 
@@ -380,15 +391,15 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
     let mut listed_iids = Vec::with_capacity(listed.len());
     for chunk in listed.chunks(200) {
         let chunk = chunk.to_vec();
-        let ups = ctx
+        let ups = cx
             .db
-            .tx(move |c| {
-                data::upsert_users(c, &users_of(&chunk))?;
+            .transact(move |c| {
+                mirror::upsert_users(c, &users_of(&chunk))?;
                 let mut out = Vec::new();
                 for x in &chunk {
                     out.push(match kind {
-                        Noteable::MergeRequest => data::upsert_mr(c, x)?,
-                        Noteable::Issue => data::upsert_issue(c, x)?,
+                        Noteable::MergeRequest => mirror::upsert_mr(c, x)?,
+                        Noteable::Issue => mirror::upsert_issue(c, x)?,
                     });
                 }
                 Ok(out)
@@ -405,15 +416,21 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
     let mut deleted = 0;
     if since.is_none() {
         let present = listed_iids.clone();
-        deleted = ctx
+        deleted = cx
             .db
-            .run(move |s| Ok(data::mark_missing_deleted(s.conn(), table, &present)?))
+            .run(move |s| {
+                Ok(mirror::mark_missing_deleted(
+                    s.connection(),
+                    table,
+                    &present,
+                )?)
+            })
             .await?;
     }
 
     // Changed, open and commented items need their discussions refreshed (ADR-0015).
-    let all = ctx.db.run(move |s| Ok(s.all_iids(kind)?)).await?;
-    let open: BTreeSet<i64> = ctx
+    let all = cx.db.run(move |s| Ok(s.all_iids(kind)?)).await?;
+    let open: BTreeSet<i64> = cx
         .db
         .run(move |s| Ok(s.open_iids(kind)?))
         .await?
@@ -432,12 +449,12 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
     work.sort();
     let n_work = work.len();
 
-    let pid = ctx.pid;
-    let client = ctx.client.clone();
-    let db = ctx.db.clone();
-    let approvals = ctx.opts.fetch_approvals && kind == Noteable::MergeRequest;
-    let events = ctx.opts.resource_events;
-    let tick = |done, total| ctx.step(Step::Advance { group, done, total });
+    let pid = cx.project_id;
+    let client = cx.client.clone();
+    let db = cx.db.clone();
+    let approvals = cx.options.fetch_approvals && kind == Noteable::MergeRequest;
+    let events = cx.options.resource_events;
+    let tick = |done, total| cx.step(Step::Advance { group, done, total });
     let (failures, first_err) = for_each_concurrent(
         work,
         move |(id, iid)| {
@@ -472,15 +489,15 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
                         res_events.push((k, evs));
                     }
                 }
-                db.tx(move |c| {
-                    data::upsert_users(c, &users_of(&discussions))?;
-                    data::replace_discussions(c, kind, iid, &discussions)?;
+                db.transact(move |c| {
+                    mirror::upsert_users(c, &users_of(&discussions))?;
+                    mirror::replace_discussions(c, kind, iid, &discussions)?;
                     if let Some(a) = approval {
-                        data::upsert_users(c, &users_of(std::slice::from_ref(&a)))?;
-                        data::upsert_approvals(c, id, &a)?;
+                        mirror::upsert_users(c, &users_of(std::slice::from_ref(&a)))?;
+                        mirror::upsert_approvals(c, id, &a)?;
                     }
                     for (k, evs) in res_events {
-                        data::upsert_resource_events(c, k, kind, iid, &evs)?;
+                        mirror::upsert_resource_events(c, k, kind, iid, &evs)?;
                     }
                     Ok(())
                 })
@@ -498,7 +515,7 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
         )));
     }
     let wm_store = new_wm.clone();
-    ctx.db
+    cx.db
         .run(move |s| Ok(s.set_synced(resource, wm_store.as_deref(), reconcile)?))
         .await?;
     let mut detail = format!(
@@ -520,10 +537,10 @@ async fn noteables(ctx: &Ctx, kind: Noteable, targets: &CommentTargets) -> Resul
     Ok(GroupReport::ok(group, n_listed).detail(detail))
 }
 
-async fn ci(ctx: &Ctx) -> Result<GroupReport> {
-    let wm = ctx.db.run(|s| Ok(s.watermark("pipelines")?)).await?;
-    let window = ctx.opts.ci_since.and_then(ago);
-    let since = if ctx.opts.full {
+async fn ci(cx: &PullContext) -> Result<GroupReport> {
+    let wm = cx.db.run(|s| Ok(s.watermark("pipelines")?)).await?;
+    let window = cx.options.ci_since.and_then(ago);
+    let since = if cx.options.full {
         window.clone()
     } else {
         later(
@@ -532,8 +549,12 @@ async fn ci(ctx: &Ctx) -> Result<GroupReport> {
         )
     };
     let (main, child) = tokio::join!(
-        listing(ctx, "ci", ep::pipelines(ctx.pid, since.as_deref(), false)),
-        fetch_optional(ctx, ep::pipelines(ctx.pid, since.as_deref(), true)),
+        listing(
+            cx,
+            "ci",
+            ep::pipelines(cx.project_id, since.as_deref(), false)
+        ),
+        fetch_optional(cx, ep::pipelines(cx.project_id, since.as_deref(), true)),
     );
     let main = main?;
     let child = child?.unwrap_or_default();
@@ -552,12 +573,12 @@ async fn ci(ctx: &Ctx) -> Result<GroupReport> {
         }
     }
     let n = work.len();
-    let pid = ctx.pid;
-    let client = ctx.client.clone();
-    let db = ctx.db.clone();
-    let trigger_jobs = ctx.opts.version.at_least(19, 2);
+    let pid = cx.project_id;
+    let client = cx.client.clone();
+    let db = cx.db.clone();
+    let trigger_jobs = cx.options.version.at_least(19, 2);
     let tick = |done, total| {
-        ctx.step(Step::Advance {
+        cx.step(Step::Advance {
             group: "ci",
             done,
             total,
@@ -584,13 +605,13 @@ async fn ci(ctx: &Ctx) -> Result<GroupReport> {
                     Err(e) if matches!(e.status().map(|s| s.as_u16()), Some(404)) => Vec::new(),
                     Err(e) => return Err(e.into()),
                 };
-                db.tx(move |c| {
+                db.transact(move |c| {
                     let mut all = vec![detail.clone()];
                     all.extend(jobs.iter().cloned());
-                    data::upsert_users(c, &users_of(&all))?;
-                    data::upsert_pipeline(c, &detail, is_child)?;
-                    data::replace_jobs(c, id, "build", &jobs)?;
-                    data::replace_jobs(c, id, "bridge", &bridges)?;
+                    mirror::upsert_users(c, &users_of(&all))?;
+                    mirror::upsert_pipeline(c, &detail, is_child)?;
+                    mirror::replace_jobs(c, id, "build", &jobs)?;
+                    mirror::replace_jobs(c, id, "bridge", &bridges)?;
                     Ok(())
                 })
                 .await
@@ -605,7 +626,7 @@ async fn ci(ctx: &Ctx) -> Result<GroupReport> {
             first_err.unwrap_or_default()
         )));
     }
-    ctx.db
+    cx.db
         .run(move |s| Ok(s.set_synced("pipelines", new_wm.as_deref(), false)?))
         .await?;
     let window_note = match window {
@@ -615,46 +636,47 @@ async fn ci(ctx: &Ctx) -> Result<GroupReport> {
     Ok(GroupReport::ok("ci", n).detail(format!("{n} pipelines updated ({window_note})")))
 }
 
-async fn deployments(ctx: &Ctx) -> Result<GroupReport> {
-    let wm = ctx.db.run(|s| Ok(s.watermark("deployments")?)).await?;
-    let window = ctx.opts.ci_since.and_then(ago);
-    let since = if ctx.opts.full {
+async fn deployments(cx: &PullContext) -> Result<GroupReport> {
+    let wm = cx.db.run(|s| Ok(s.watermark("deployments")?)).await?;
+    let window = cx.options.ci_since.and_then(ago);
+    let since = if cx.options.full {
         window
     } else {
         later(wm.as_deref().and_then(|w| minus_minutes(w, 5)), window)
     };
-    let Some(list) = fetch_optional(ctx, ep::deployments(ctx.pid, since.as_deref())).await? else {
+    let Some(list) = fetch_optional(cx, ep::deployments(cx.project_id, since.as_deref())).await?
+    else {
         return Ok(GroupReport::skipped("deployments", "not accessible"));
     };
     let n = list.len();
     let new_wm = later(wm, max_updated(&list));
-    ctx.db
-        .tx(move |c| {
-            data::upsert_users(c, &users_of(&list))?;
+    cx.db
+        .transact(move |c| {
+            mirror::upsert_users(c, &users_of(&list))?;
             for d in &list {
-                data::upsert_deployment(c, d)?;
+                mirror::upsert_deployment(c, d)?;
             }
             Ok(())
         })
         .await?;
-    ctx.db
+    cx.db
         .run(move |s| Ok(s.set_synced("deployments", new_wm.as_deref(), false)?))
         .await?;
     Ok(GroupReport::ok("deployments", n))
 }
 
-async fn variables(ctx: &Ctx) -> Result<GroupReport> {
-    let Some(vars) = fetch_optional(ctx, ep::variables(ctx.pid)).await? else {
+async fn variables(cx: &PullContext) -> Result<GroupReport> {
+    let Some(vars) = fetch_optional(cx, ep::variables(cx.project_id)).await? else {
         return Ok(GroupReport::skipped(
             "variables",
             "needs the Maintainer role",
         ));
     };
     let n = vars.len();
-    let keep = ctx.opts.keep_variable_values;
-    ctx.db
-        .tx(move |c| {
-            data::replace_variables(c, &vars, keep)?;
+    let keep = cx.options.keep_variable_values;
+    cx.db
+        .transact(move |c| {
+            mirror::replace_variables(c, &vars, keep)?;
             Ok(())
         })
         .await?;
@@ -666,18 +688,18 @@ async fn variables(ctx: &Ctx) -> Result<GroupReport> {
     })
 }
 
-async fn packages(ctx: &Ctx) -> Result<GroupReport> {
-    let Some(mut pkgs) = fetch_optional(ctx, ep::packages(ctx.pid)).await? else {
+async fn packages(cx: &PullContext) -> Result<GroupReport> {
+    let Some(mut pkgs) = fetch_optional(cx, ep::packages(cx.project_id)).await? else {
         return Ok(GroupReport::skipped(
             "packages",
             "package registry disabled or not accessible",
         ));
     };
-    let pid = ctx.pid;
+    let pid = cx.project_id;
     let mut files = JoinSet::new();
     for (idx, p) in pkgs.iter().enumerate() {
         if let Some(id) = p.get("id").and_then(Value::as_i64) {
-            let client = ctx.client.clone();
+            let client = cx.client.clone();
             files.spawn(async move { (idx, client.pager(ep::package_files(pid, id)).all().await) });
         }
     }
@@ -685,7 +707,7 @@ async fn packages(ctx: &Ctx) -> Result<GroupReport> {
     let mut done = 0;
     while let Some(r) = files.join_next().await {
         done += 1;
-        ctx.step(Step::Advance {
+        cx.step(Step::Advance {
             group: "packages",
             done,
             total,
@@ -697,10 +719,10 @@ async fn packages(ctx: &Ctx) -> Result<GroupReport> {
         }
     }
     let n = pkgs.len();
-    ctx.db
-        .tx(move |c| {
-            data::upsert_users(c, &users_of(&pkgs))?;
-            data::replace_packages(c, &pkgs)?;
+    cx.db
+        .transact(move |c| {
+            mirror::upsert_users(c, &users_of(&pkgs))?;
+            mirror::replace_packages(c, &pkgs)?;
             Ok(())
         })
         .await?;

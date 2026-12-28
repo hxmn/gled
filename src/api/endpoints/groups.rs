@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::api::models::{Group, typed};
-use crate::api::{ApiError, Client, Pager, Request, Result, enc};
+use crate::api::{ApiError, Client, Pager, Request, Result, encode};
 
 #[derive(Debug, Clone)]
 pub struct GroupWithRaw {
@@ -14,7 +14,7 @@ pub struct GroupWithRaw {
 /// `GET /groups/:id` by numeric id or full path (without projects).
 /// <https://docs.gitlab.com/api/groups/#retrieve-a-group>
 pub async fn get(client: &Client, id_or_path: &str) -> Result<GroupWithRaw> {
-    let path = format!("groups/{}", enc(id_or_path));
+    let path = format!("groups/{}", encode(id_or_path));
     let raw = client
         .send(&Request::get(path.clone()).query("with_projects", "false"))
         .await?

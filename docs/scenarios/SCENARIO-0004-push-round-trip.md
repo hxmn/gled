@@ -1,6 +1,6 @@
 # SCENARIO-0004: Push edits and undo them
 
-- Test: `push_round_trip` in `tests/e2e.rs`
+- Test: `pushed_edits_reach_the_server_and_can_be_undone` in `tests/e2e.rs`
 
 ## Given
 

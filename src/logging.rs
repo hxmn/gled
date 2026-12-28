@@ -69,7 +69,7 @@ pub mod capture {
     pub const CAPACITY: usize = 2000;
 
     pub(super) static ON: AtomicBool = AtomicBool::new(false);
-    static BUF: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+    static LINES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
     /// Capture events and pause stderr output.
     pub fn start() {
@@ -79,21 +79,21 @@ pub mod capture {
     /// Stop capturing and resume stderr output; drops lines not taken.
     pub fn stop() {
         ON.store(false, Ordering::Relaxed);
-        buf().clear();
+        lines().clear();
     }
 
     /// The captured lines since the last call, oldest first.
     pub fn take() -> Vec<String> {
-        buf().drain(..).collect()
+        lines().drain(..).collect()
     }
 
-    fn buf() -> std::sync::MutexGuard<'static, VecDeque<String>> {
+    fn lines() -> std::sync::MutexGuard<'static, VecDeque<String>> {
         // A poisoned lock still holds valid lines, so keep using it (ADR-0021).
-        BUF.lock().unwrap_or_else(|e| e.into_inner())
+        LINES.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(super) fn push(line: String) {
-        let mut b = buf();
+        let mut b = lines();
         if b.len() >= CAPACITY {
             b.pop_front();
         }
@@ -151,7 +151,7 @@ pub mod capture {
     pub(super) struct Capture;
 
     impl<S: Subscriber> tracing_subscriber::Layer<S> for Capture {
-        fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
             let mut f = Fields::default();
             event.record(&mut f);
             let time = jiff::Zoned::now().strftime("%H:%M:%S%.3f").to_string();
@@ -169,7 +169,7 @@ pub mod capture {
         use super::*;
 
         #[test]
-        fn line_format() {
+        fn line_shows_time_level_message_and_fields() {
             assert_eq!(
                 format_line("11:10:22.123", &Level::DEBUG, "GET /x -> 200", " job=7"),
                 "11:10:22.123 DEBUG GET /x -> 200 job=7"

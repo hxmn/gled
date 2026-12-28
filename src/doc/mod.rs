@@ -97,7 +97,7 @@ pub struct ParseError {
     pub message: String,
 }
 
-fn perr(line: Option<usize>, message: impl Into<String>) -> ParseError {
+fn parse_error(line: Option<usize>, message: impl Into<String>) -> ParseError {
     ParseError {
         line,
         message: message.into(),
@@ -134,7 +134,7 @@ pub fn slug(title: &str) -> String {
     if s.is_empty() { "untitled".into() } else { s }
 }
 
-fn push_kv(out: &mut String, key: &str, value: String, comment: Option<&str>) {
+fn push_field(out: &mut String, key: &str, value: String, comment: Option<&str>) {
     out.push_str(key);
     out.push_str(": ");
     out.push_str(&value);
@@ -145,103 +145,113 @@ fn push_kv(out: &mut String, key: &str, value: String, comment: Option<&str>) {
     out.push('\n');
 }
 
-fn render_front_matter(d: &Document) -> String {
+fn render_front_matter(document: &Document) -> String {
     let mut fm = String::from("---\n");
-    if let Some(iid) = d.iid {
-        push_kv(&mut fm, "iid", iid.to_string(), None);
+    if let Some(iid) = document.iid {
+        push_field(&mut fm, "iid", iid.to_string(), None);
     }
-    push_kv(&mut fm, "title", yaml::scalar(&d.title, false), None);
-    match d.kind() {
+    push_field(&mut fm, "title", yaml::scalar(&document.title, false), None);
+    match document.kind() {
         Kind::Mr => {
-            push_kv(
+            push_field(
                 &mut fm,
                 "state",
-                yaml::scalar(&d.state, false),
+                yaml::scalar(&document.state, false),
                 Some("opened | closed | merged"),
             );
-            push_kv(&mut fm, "draft", d.draft.to_string(), None);
-            if d.iid.is_none() || d.source_branch.is_some() {
-                push_kv(
+            push_field(&mut fm, "draft", document.draft.to_string(), None);
+            if document.iid.is_none() || document.source_branch.is_some() {
+                push_field(
                     &mut fm,
                     "source_branch",
-                    yaml::opt_scalar(d.source_branch.as_deref()),
+                    yaml::optional_scalar(document.source_branch.as_deref()),
                     None,
                 );
             }
-            push_kv(
+            push_field(
                 &mut fm,
                 "target_branch",
-                yaml::opt_scalar(d.target_branch.as_deref()),
+                yaml::optional_scalar(document.target_branch.as_deref()),
                 None,
             );
-            push_kv(&mut fm, "labels", yaml::flow_list(&d.labels), None);
-            push_kv(
+            push_field(&mut fm, "labels", yaml::flow_list(&document.labels), None);
+            push_field(
                 &mut fm,
                 "milestone",
-                yaml::opt_scalar(d.milestone.as_deref()),
+                yaml::optional_scalar(document.milestone.as_deref()),
                 Some("milestone title"),
             );
-            push_kv(
+            push_field(
                 &mut fm,
                 "assignees",
-                yaml::flow_list(&d.assignees),
+                yaml::flow_list(&document.assignees),
                 Some("usernames"),
             );
-            push_kv(&mut fm, "reviewers", yaml::flow_list(&d.reviewers), None);
-            push_kv(&mut fm, "squash", d.squash.to_string(), None);
-            push_kv(
+            push_field(
+                &mut fm,
+                "reviewers",
+                yaml::flow_list(&document.reviewers),
+                None,
+            );
+            push_field(&mut fm, "squash", document.squash.to_string(), None);
+            push_field(
                 &mut fm,
                 "remove_source_branch",
-                d.remove_source_branch.to_string(),
+                document.remove_source_branch.to_string(),
                 None,
             );
         }
         Kind::Issue => {
-            push_kv(
+            push_field(
                 &mut fm,
                 "state",
-                yaml::scalar(&d.state, false),
+                yaml::scalar(&document.state, false),
                 Some("opened | closed"),
             );
-            push_kv(&mut fm, "labels", yaml::flow_list(&d.labels), None);
-            push_kv(
+            push_field(&mut fm, "labels", yaml::flow_list(&document.labels), None);
+            push_field(
                 &mut fm,
                 "milestone",
-                yaml::opt_scalar(d.milestone.as_deref()),
+                yaml::optional_scalar(document.milestone.as_deref()),
                 Some("milestone title"),
             );
-            push_kv(
+            push_field(
                 &mut fm,
                 "assignees",
-                yaml::flow_list(&d.assignees),
+                yaml::flow_list(&document.assignees),
                 Some("usernames"),
             );
-            push_kv(&mut fm, "confidential", d.confidential.to_string(), None);
-            push_kv(
+            push_field(
+                &mut fm,
+                "confidential",
+                document.confidential.to_string(),
+                None,
+            );
+            push_field(
                 &mut fm,
                 "due_date",
-                yaml::opt_scalar(d.due_date.as_deref()),
+                yaml::optional_scalar(document.due_date.as_deref()),
                 Some("YYYY-MM-DD"),
             );
-            push_kv(
+            push_field(
                 &mut fm,
                 "weight",
-                d.weight.map_or("null".into(), |w| w.to_string()),
+                document.weight.map_or("null".into(), |w| w.to_string()),
                 None,
             );
         }
     }
-    push_kv(
+    push_field(
         &mut fm,
         "discussion_locked",
-        d.discussion_locked.to_string(),
+        document.discussion_locked.to_string(),
         None,
     );
-    if let Some(c) = &d.conflicts {
+    if let Some(c) = &document.conflicts {
         fm.push_str("conflicts:  # resolve the fields above, then delete this block; push is blocked while it exists\n");
         fm.push_str(&yaml::block_map(c, 2));
     }
-    if let Some(m) = &d.meta {
+    if let Some(m) = &document.meta {
         fm.push_str("meta:  # read-only, set by GitLab\n");
         fm.push_str(&yaml::block_map(m, 2));
     }
@@ -250,22 +260,22 @@ fn render_front_matter(d: &Document) -> String {
 }
 
 /// Render a document to file text.
-pub fn render(d: &Document) -> String {
-    let mut out = render_front_matter(d);
+pub fn render(document: &Document) -> String {
+    let mut out = render_front_matter(document);
     out.push('\n');
-    let desc = normalize(&d.description);
+    let desc = normalize(&document.description);
     if !desc.is_empty() {
         out.push_str(&markers::escape(&desc));
         out.push('\n');
     }
-    if d.iid.is_some() || !d.threads.is_empty() {
+    if document.iid.is_some() || !document.threads.is_empty() {
         out.push('\n');
         out.push_str(&markers::render("discussions", &[]));
         out.push_str("\n## Discussions\n");
-        if d.threads.is_empty() {
+        if document.threads.is_empty() {
             out.push_str("\n_No discussions yet._\n");
         }
-        for t in &d.threads {
+        for t in &document.threads {
             out.push('\n');
             let mut attrs = vec![("id", t.id.clone())];
             attrs.push(("resolvable", t.resolvable.to_string()));
@@ -304,11 +314,11 @@ pub fn render(d: &Document) -> String {
     out.push('\n');
     out.push_str(&markers::render("comments", &[]));
     out.push_str("\n## New comment\n\n");
-    if d.new_comments.is_empty() {
+    if document.new_comments.is_empty() {
         out.push_str(&markers::render("new", &[]));
         out.push('\n');
     }
-    for c in &d.new_comments {
+    for c in &document.new_comments {
         out.push_str(&markers::render("new", &[]));
         out.push('\n');
         out.push_str(&markers::escape(&normalize(c)));
@@ -320,8 +330,10 @@ pub fn render(d: &Document) -> String {
     out
 }
 
-fn lenient_opt_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    let v = Option::<Value>::deserialize(d)?;
+fn lenient_optional_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let v = Option::<Value>::deserialize(deserializer)?;
     Ok(match v {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s),
@@ -329,12 +341,12 @@ fn lenient_opt_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>,
     })
 }
 
-fn lenient_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    Ok(lenient_opt_string(d)?.unwrap_or_default())
+fn lenient_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(lenient_optional_string(deserializer)?.unwrap_or_default())
 }
 
-fn lenient_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    let v = Option::<Value>::deserialize(d)?;
+fn lenient_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let v = Option::<Value>::deserialize(deserializer)?;
     Ok(match v {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a
@@ -355,7 +367,7 @@ fn lenient_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MrFm {
+struct MrFrontMatter {
     #[serde(default)]
     iid: Option<i64>,
     #[serde(deserialize_with = "lenient_string")]
@@ -364,13 +376,13 @@ struct MrFm {
     state: String,
     #[serde(default)]
     draft: bool,
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "lenient_optional_string")]
     source_branch: Option<String>,
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "lenient_optional_string")]
     target_branch: Option<String>,
     #[serde(default, deserialize_with = "lenient_list")]
     labels: Vec<String>,
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "lenient_optional_string")]
     milestone: Option<String>,
     #[serde(default, deserialize_with = "lenient_list")]
     assignees: Vec<String>,
@@ -390,7 +402,7 @@ struct MrFm {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IssueFm {
+struct IssueFrontMatter {
     #[serde(default)]
     iid: Option<i64>,
     #[serde(deserialize_with = "lenient_string")]
@@ -399,13 +411,13 @@ struct IssueFm {
     state: String,
     #[serde(default, deserialize_with = "lenient_list")]
     labels: Vec<String>,
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "lenient_optional_string")]
     milestone: Option<String>,
     #[serde(default, deserialize_with = "lenient_list")]
     assignees: Vec<String>,
     #[serde(default)]
     confidential: bool,
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "lenient_optional_string")]
     due_date: Option<String>,
     #[serde(default)]
     weight: Option<i64>,
@@ -427,7 +439,7 @@ fn strip_users(list: Vec<String>) -> Vec<String> {
 /// Split `---\n<yaml>\n---\n<rest>`; returns (yaml, rest, line number where rest starts).
 pub fn split_front_matter(text: &str) -> Result<(&str, &str, usize), ParseError> {
     let Some(after) = text.strip_prefix("---\n") else {
-        return Err(perr(
+        return Err(parse_error(
             Some(1),
             "missing front matter: the file must start with a `---` line",
         ));
@@ -441,7 +453,10 @@ pub fn split_front_matter(text: &str) -> Result<(&str, &str, usize), ParseError>
         }
         offset += line.len();
     }
-    Err(perr(None, "unclosed front matter: no closing `---` line"))
+    Err(parse_error(
+        None,
+        "unclosed front matter: no closing `---` line",
+    ))
 }
 
 /// Parse file text as a document of `kind`.
@@ -450,11 +465,11 @@ pub fn parse(kind: Kind, text: &str) -> Result<Document, ParseError> {
     let (yaml_src, body, body_line) = split_front_matter(&text)?;
     let yaml_err = |e: serde_saphyr::Error| {
         let (line, _col, msg) = yaml::error_location(&e.to_string());
-        perr(line.map(|l| l + 1), format!("front matter: {msg}"))
+        parse_error(line.map(|l| l + 1), format!("front matter: {msg}"))
     };
     let mut d = match kind {
         Kind::Mr => {
-            let fm: MrFm = serde_saphyr::from_str(yaml_src).map_err(yaml_err)?;
+            let fm: MrFrontMatter = serde_saphyr::from_str(yaml_src).map_err(yaml_err)?;
             Document {
                 kind: Some(Kind::Mr),
                 iid: fm.iid,
@@ -476,7 +491,7 @@ pub fn parse(kind: Kind, text: &str) -> Result<Document, ParseError> {
             }
         }
         Kind::Issue => {
-            let fm: IssueFm = serde_saphyr::from_str(yaml_src).map_err(yaml_err)?;
+            let fm: IssueFrontMatter = serde_saphyr::from_str(yaml_src).map_err(yaml_err)?;
             Document {
                 kind: Some(Kind::Issue),
                 iid: fm.iid,
@@ -499,7 +514,7 @@ pub fn parse(kind: Kind, text: &str) -> Result<Document, ParseError> {
     Ok(d)
 }
 
-enum Seg {
+enum Segment {
     Description,
     Decoration,
     ThreadHeading,
@@ -508,46 +523,51 @@ enum Seg {
     New,
 }
 
-fn parse_body(d: &mut Document, body: &str, first_line: usize) -> Result<(), ParseError> {
-    let mut seg = Seg::Description;
+fn parse_body(document: &mut Document, body: &str, first_line: usize) -> Result<(), ParseError> {
+    let mut seg = Segment::Description;
     let mut buf: Vec<&str> = Vec::new();
     let mut description: Option<String> = None;
 
-    fn flush(d: &mut Document, seg: &Seg, buf: &mut Vec<&str>, description: &mut Option<String>) {
-        let text = markers::unescape(&normalize(&buf.join("\n")));
-        buf.clear();
-        match seg {
-            Seg::Description => *description = Some(text),
-            Seg::Note => {
-                if let Some(n) = d.threads.last_mut().and_then(|t| t.notes.last_mut()) {
+    fn flush(
+        document: &mut Document,
+        segment: &Segment,
+        lines: &mut Vec<&str>,
+        description: &mut Option<String>,
+    ) {
+        let text = markers::unescape(&normalize(&lines.join("\n")));
+        lines.clear();
+        match segment {
+            Segment::Description => *description = Some(text),
+            Segment::Note => {
+                if let Some(n) = document.threads.last_mut().and_then(|t| t.notes.last_mut()) {
                     n.body = text;
                 }
             }
-            Seg::Reply => {
-                if let Some(t) = d.threads.last_mut() {
+            Segment::Reply => {
+                if let Some(t) = document.threads.last_mut() {
                     t.reply = text;
                 }
             }
-            Seg::New => {
+            Segment::New => {
                 if !text.is_empty() {
-                    d.new_comments.push(text);
+                    document.new_comments.push(text);
                 }
             }
-            Seg::ThreadHeading | Seg::Decoration => {}
+            Segment::ThreadHeading | Segment::Decoration => {}
         }
     }
 
     for (i, line) in body.split('\n').enumerate() {
         let line_no = first_line + i;
         if let Some(m) = markers::parse(line) {
-            flush(d, &seg, &mut buf, &mut description);
-            seg = start_segment(d, &m, line_no)?;
+            flush(document, &seg, &mut buf, &mut description);
+            seg = start_segment(document, &m, line_no)?;
             continue;
         }
-        if let Seg::ThreadHeading = seg {
+        if let Segment::ThreadHeading = seg {
             let t = line.trim_end();
             if t == "###" || t.starts_with("### ") {
-                let thread = d
+                let thread = document
                     .threads
                     .last_mut()
                     .expect("heading follows a thread marker");
@@ -568,61 +588,70 @@ fn parse_body(d: &mut Document, body: &str, first_line: usize) -> Result<(), Par
                     }
                     _ => rest.to_string(),
                 };
-                seg = Seg::Decoration;
+                seg = Segment::Decoration;
             } else if !t.trim().is_empty() {
-                seg = Seg::Decoration;
+                seg = Segment::Decoration;
             }
             continue;
         }
         buf.push(line);
     }
-    flush(d, &seg, &mut buf, &mut description);
-    d.description = description.unwrap_or_default();
+    flush(document, &seg, &mut buf, &mut description);
+    document.description = description.unwrap_or_default();
     Ok(())
 }
 
-fn start_segment(d: &mut Document, m: &Marker, line: usize) -> Result<Seg, ParseError> {
-    Ok(match m.kind.as_str() {
-        "discussions" | "comments" => Seg::Decoration,
+fn start_segment(
+    document: &mut Document,
+    marker: &Marker,
+    line: usize,
+) -> Result<Segment, ParseError> {
+    Ok(match marker.kind.as_str() {
+        "discussions" | "comments" => Segment::Decoration,
         "thread" => {
-            let id = m
-                .attr("id")
-                .ok_or_else(|| perr(Some(line), "thread marker without id"))?;
-            d.threads.push(Thread {
+            let id = marker
+                .attribute("id")
+                .ok_or_else(|| parse_error(Some(line), "thread marker without id"))?;
+            document.threads.push(Thread {
                 id: id.to_string(),
-                resolvable: m.attr("resolvable") == Some("true"),
+                resolvable: marker.attribute("resolvable") == Some("true"),
                 resolved: false,
                 header: String::new(),
                 notes: Vec::new(),
                 reply: String::new(),
             });
-            Seg::ThreadHeading
+            Segment::ThreadHeading
         }
         "note" => {
-            let thread = d
+            let thread = document
                 .threads
                 .last_mut()
-                .ok_or_else(|| perr(Some(line), "note marker outside a thread"))?;
-            let id = m
-                .attr("id")
+                .ok_or_else(|| parse_error(Some(line), "note marker outside a thread"))?;
+            let id = marker
+                .attribute("id")
                 .and_then(|v| v.parse().ok())
-                .ok_or_else(|| perr(Some(line), "note marker without a numeric id"))?;
+                .ok_or_else(|| parse_error(Some(line), "note marker without a numeric id"))?;
             thread.notes.push(Note {
                 id,
-                author: m.attr("author").unwrap_or_default().to_string(),
-                system: m.attr("system") == Some("true"),
+                author: marker.attribute("author").unwrap_or_default().to_string(),
+                system: marker.attribute("system") == Some("true"),
                 body: String::new(),
             });
-            Seg::Note
+            Segment::Note
         }
         "reply" => {
-            if d.threads.is_empty() {
-                return Err(perr(Some(line), "reply marker outside a thread"));
+            if document.threads.is_empty() {
+                return Err(parse_error(Some(line), "reply marker outside a thread"));
             }
-            Seg::Reply
+            Segment::Reply
         }
-        "new" => Seg::New,
-        other => return Err(perr(Some(line), format!("unknown marker `gled:{other}`"))),
+        "new" => Segment::New,
+        other => {
+            return Err(parse_error(
+                Some(line),
+                format!("unknown marker `gled:{other}`"),
+            ));
+        }
     })
 }
 

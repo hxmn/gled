@@ -8,12 +8,12 @@ pub const PREFIX: &str = "<!-- gled:";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
     pub kind: String,
-    pub attrs: BTreeMap<String, String>,
+    pub attributes: BTreeMap<String, String>,
 }
 
 impl Marker {
-    pub fn attr(&self, k: &str) -> Option<&str> {
-        self.attrs.get(k).map(String::as_str)
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes.get(name).map(String::as_str)
     }
 }
 
@@ -31,13 +31,16 @@ pub fn parse(line: &str) -> Option<Marker> {
         let (k, v) = p.split_once('=')?;
         attrs.insert(k.to_string(), v.to_string());
     }
-    Some(Marker { kind, attrs })
+    Some(Marker {
+        kind,
+        attributes: attrs,
+    })
 }
 
 /// Render a marker line.
-pub fn render(kind: &str, attrs: &[(&str, String)]) -> String {
+pub fn render(kind: &str, attributes: &[(&str, String)]) -> String {
     let mut s = format!("{PREFIX}{kind}");
-    for (k, v) in attrs {
+    for (k, v) in attributes {
         s.push_str(&format!(" {k}={v}"));
     }
     s.push_str(" -->");
@@ -97,8 +100,8 @@ mod tests {
     fn parses_markers() {
         let m = parse("<!-- gled:note id=5511 author=bob -->").unwrap();
         assert_eq!(m.kind, "note");
-        assert_eq!(m.attr("id"), Some("5511"));
-        assert_eq!(m.attr("author"), Some("bob"));
+        assert_eq!(m.attribute("id"), Some("5511"));
+        assert_eq!(m.attribute("author"), Some("bob"));
         assert!(parse(" <!-- gled:note id=1 -->").is_none());
         assert!(parse("<!-- gled:Note -->").is_none());
         assert!(parse("<!-- other -->").is_none());
@@ -110,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_round_trip() {
+    fn escaping_survives_a_round_trip() {
         let body = "text\n<!-- gled:note id=1 -->\n  <!-- gled:x -->\nend";
         let e = escape(body);
         assert!(e.lines().all(|l| parse(l).is_none()));
@@ -118,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn normalizes() {
+    fn line_endings_and_outer_blank_lines_are_normalized() {
         assert_eq!(normalize("\n\n  a\r\nb  \n\n"), "  a\nb  ");
         assert_eq!(normalize("\n \n"), "");
     }

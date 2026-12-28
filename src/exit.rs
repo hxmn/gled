@@ -24,8 +24,8 @@ impl Exit {
 }
 
 impl From<Exit> for std::process::ExitCode {
-    fn from(e: Exit) -> Self {
-        std::process::ExitCode::from(e.code())
+    fn from(error: Exit) -> Self {
+        std::process::ExitCode::from(error.code())
     }
 }
 
@@ -59,8 +59,9 @@ impl fmt::Display for ExitError {
 impl std::error::Error for ExitError {}
 
 /// Find the exit code for an error chain: the first [`ExitError`] in the chain wins, otherwise 1.
-pub fn exit_for(err: &anyhow::Error) -> Exit {
-    err.chain()
+pub fn exit_for(error: &anyhow::Error) -> Exit {
+    error
+        .chain()
         .find_map(|e| e.downcast_ref::<ExitError>())
         .map(|e| e.exit)
         .unwrap_or(Exit::Error)
@@ -71,7 +72,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exit_code_from_chain() {
+    fn exit_code_is_found_in_the_error_chain() {
         let err =
             anyhow::Error::new(ExitError::new(Exit::Blocked, "conflicts")).context("push failed");
         assert_eq!(exit_for(&err), Exit::Blocked);

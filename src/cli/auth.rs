@@ -6,11 +6,11 @@ use anyhow::{Context as _, Result};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
-use super::Ctx;
+use super::CommandContext;
 use crate::api::endpoints::meta;
-use crate::api::models::{Metadata, TokenInfo, User};
+use crate::api::models::{Metadata, TokenDetails, User};
 use crate::api::version;
-use crate::auth::{self, Backend, CredSource};
+use crate::auth::{self, Backend, CredentialSource};
 use crate::config::Config;
 use crate::exit::{Exit, ExitError};
 use crate::secret::Secret;
@@ -18,7 +18,7 @@ use crate::session::{self, Target};
 use crate::workspace::{Chain, Workspace};
 
 #[derive(Debug, Subcommand)]
-pub enum AuthCmd {
+pub enum AuthCommand {
     /// Verify the token and show user, scopes, expiry and GitLab version
     Status(TargetArgs),
     /// Store (or replace) the token for this workspace or host
@@ -44,15 +44,15 @@ pub struct TargetArgs {
     pub url: Option<String>,
 }
 
-pub fn run(ctx: &Ctx, cmd: AuthCmd) -> Result<Exit> {
-    match cmd {
-        AuthCmd::Status(t) => status(ctx, t),
-        AuthCmd::Login {
+pub fn run(cx: &CommandContext, command: AuthCommand) -> Result<Exit> {
+    match command {
+        AuthCommand::Status(t) => status(cx, t),
+        AuthCommand::Login {
             target,
             token_stdin,
             store,
-        } => login(ctx, target, token_stdin, store),
-        AuthCmd::Logout(t) => logout(ctx, t),
+        } => login(cx, target, token_stdin, store),
+        AuthCommand::Logout(t) => logout(cx, t),
     }
 }
 
@@ -79,14 +79,14 @@ pub struct Verification {
     pub version: String,
     pub enterprise: bool,
     pub user: User,
-    pub token: Option<TokenInfo>,
+    pub token: Option<TokenDetails>,
     pub can_write: bool,
     pub expires_in_days: Option<i64>,
 }
 
 /// Call the server with `token` and check user, token and version.
-pub async fn verify(cfg: &Config, target: &Target, token: Secret) -> Result<Verification> {
-    let client = session::client(cfg, target, token)?;
+pub async fn verify(config: &Config, target: &Target, token: Secret) -> Result<Verification> {
+    let client = session::client(config, target, token)?;
     let (md, user, tok) = tokio::join!(
         meta::metadata(&client),
         meta::current_user(&client),
@@ -96,7 +96,7 @@ pub async fn verify(cfg: &Config, target: &Target, token: Secret) -> Result<Veri
     let md: Metadata = md?;
     version::check_supported(&md.version, version::allow_unsupported_from_env())?;
     let tok = tok?;
-    let can_write = tok.as_ref().is_none_or(TokenInfo::can_write);
+    let can_write = tok.as_ref().is_none_or(TokenDetails::can_write);
     let expires_in_days = tok
         .as_ref()
         .and_then(|t| t.expires_at.as_deref())
@@ -118,44 +118,47 @@ fn days_until(date: &str) -> Option<i64> {
     Some((d - today).get_days() as i64)
 }
 
-fn record(ws: &Workspace, target: &Target, v: &Verification) -> Result<()> {
-    let store = ws.store()?;
-    if store.cred_get(&target.host)?.is_none() {
+fn record(workspace: &Workspace, target: &Target, verification: &Verification) -> Result<()> {
+    let store = workspace.store()?;
+    if store.credentials(&target.host)?.is_none() {
         return Ok(());
     }
-    let scopes = v
+    let scopes = verification
         .token
         .as_ref()
         .map(|t| serde_json::to_string(&t.scopes))
         .transpose()?;
-    store.cred_set_verification(
+    store.set_verification(
         &target.host,
-        v.user.id as i64,
-        &v.user.username,
+        verification.user.id as i64,
+        &verification.user.username,
         scopes.as_deref(),
-        v.token.as_ref().and_then(|t| t.expires_at.as_deref()),
+        verification
+            .token
+            .as_ref()
+            .and_then(|t| t.expires_at.as_deref()),
         &jiff::Timestamp::now().to_string(),
     )?;
     Ok(())
 }
 
-fn warn_about(v: &Verification) {
-    if let Some(days) = v.expires_in_days
+fn warn_about(verification: &Verification) {
+    if let Some(days) = verification.expires_in_days
         && days < 14
     {
         tracing::warn!(
             "the token expires in {days} day(s); create a new one and run `gled auth login`"
         );
     }
-    if !v.can_write {
+    if !verification.can_write {
         tracing::warn!(
             "the token is read-only (no `api` scope): pull works, push/remove/actions will not"
         );
     }
 }
 
-fn status(ctx: &Ctx, args: TargetArgs) -> Result<Exit> {
-    let chain = ctx.chain()?;
+fn status(cx: &CommandContext, args: TargetArgs) -> Result<Exit> {
+    let chain = cx.chain()?;
     let cfg = Config::load(chain.as_ref())?;
     let target = resolve_target(chain.as_ref(), args.url.as_deref())?;
     let cred = auth::resolve(chain.as_ref(), &target.host, |k| std::env::var(k).ok())?.ok_or_else(
@@ -169,20 +172,20 @@ fn status(ctx: &Ctx, args: TargetArgs) -> Result<Exit> {
             )
         },
     )?;
-    let v = ctx.block_on(verify(&cfg, &target, cred.token.clone()))?;
+    let v = cx.block_on(verify(&cfg, &target, cred.token.clone()))?;
     if let Some(chain) = &chain {
         record(&chain.current, &target, &v)?;
     }
     warn_about(&v);
-    if ctx.out.json {
+    if cx.out.json {
         #[derive(Serialize)]
-        struct Out<'a> {
+        struct StatusOutput<'a> {
             #[serde(flatten)]
-            v: &'a Verification,
-            source: &'a CredSource,
+            verification: &'a Verification,
+            source: &'a CredentialSource,
         }
-        ctx.out.json(&Out {
-            v: &v,
+        cx.out.json(&StatusOutput {
+            verification: &v,
             source: &cred.source,
         })?;
         return Ok(Exit::Ok);
@@ -229,11 +232,11 @@ fn status(ctx: &Ctx, args: TargetArgs) -> Result<Exit> {
             "read only"
         }
     ));
-    ctx.out.text(&lines.join("\n"))?;
+    cx.out.text(&lines.join("\n"))?;
     Ok(Exit::Ok)
 }
 
-fn read_token(ctx: &Ctx, token_stdin: bool, target: &Target) -> Result<Secret> {
+fn read_token(cx: &CommandContext, token_stdin: bool, target: &Target) -> Result<Secret> {
     if token_stdin {
         let mut line = String::new();
         std::io::stdin()
@@ -246,7 +249,7 @@ fn read_token(ctx: &Ctx, token_stdin: bool, target: &Target) -> Result<Secret> {
         }
         return Ok(t);
     }
-    if ctx.global.no_input || !std::io::stdin().is_terminal() {
+    if cx.global.no_input || !std::io::stdin().is_terminal() {
         return Err(ExitError::usage(
             "no token given; pass --token-stdin (e.g. `echo $TOKEN | gled auth login --token-stdin`)",
         )
@@ -264,14 +267,19 @@ fn read_token(ctx: &Ctx, token_stdin: bool, target: &Target) -> Result<Secret> {
     Ok(Secret::new(t.trim()))
 }
 
-fn login(ctx: &Ctx, args: TargetArgs, token_stdin: bool, store: Option<Backend>) -> Result<Exit> {
-    let chain = ctx.chain()?;
+fn login(
+    cx: &CommandContext,
+    args: TargetArgs,
+    token_stdin: bool,
+    store: Option<Backend>,
+) -> Result<Exit> {
+    let chain = cx.chain()?;
     let cfg = Config::load(chain.as_ref())?;
     let target = resolve_target(chain.as_ref(), args.url.as_deref())?;
     let ws = chain.as_ref().map(|c| &c.current);
     let backend = match (store, ws) {
         (Some(b), _) => b,
-        (None, Some(ws)) => match ws.store()?.cred_get(&target.host)? {
+        (None, Some(ws)) => match ws.store()?.credentials(&target.host)? {
             Some(row) => match row.backend.parse::<Backend>() {
                 Ok(Backend::Inherit) | Err(_) => Backend::Db,
                 Ok(b) => b,
@@ -288,8 +296,8 @@ fn login(ctx: &Ctx, args: TargetArgs, token_stdin: bool, store: Option<Backend>)
         ))
         .into());
     }
-    let token = read_token(ctx, token_stdin, &target)?;
-    let v = ctx.block_on(verify(&cfg, &target, token.clone()))?;
+    let token = read_token(cx, token_stdin, &target)?;
+    let v = cx.block_on(verify(&cfg, &target, token.clone()))?;
     auth::save(
         ws,
         &target.host,
@@ -304,15 +312,15 @@ fn login(ctx: &Ctx, args: TargetArgs, token_stdin: bool, store: Option<Backend>)
         record(ws, &target, &v)?;
     }
     warn_about(&v);
-    if ctx.out.json {
-        ctx.out.json(&serde_json::json!({
+    if cx.out.json {
+        cx.out.json(&serde_json::json!({
             "url": v.url,
             "user": v.user.username,
             "store": backend,
             "can_write": v.can_write,
         }))?;
     } else {
-        ctx.out.text(&format!(
+        cx.out.text(&format!(
             "Logged in to {} as {} (token stored in {backend})",
             v.url, v.user.username
         ))?;
@@ -320,20 +328,20 @@ fn login(ctx: &Ctx, args: TargetArgs, token_stdin: bool, store: Option<Backend>)
     Ok(Exit::Ok)
 }
 
-fn logout(ctx: &Ctx, args: TargetArgs) -> Result<Exit> {
-    let chain = ctx.chain()?;
+fn logout(cx: &CommandContext, args: TargetArgs) -> Result<Exit> {
+    let chain = cx.chain()?;
     let target = resolve_target(chain.as_ref(), args.url.as_deref())?;
     let removed = auth::forget(chain.as_ref().map(|c| &c.current), &target.host)?;
-    if ctx.out.json {
-        ctx.out
+    if cx.out.json {
+        cx.out
             .json(&serde_json::json!({"host": target.host, "removed_from": removed}))?;
     } else {
         match removed {
-            Some(place) => ctx.out.text(&format!(
+            Some(place) => cx.out.text(&format!(
                 "Removed the token for {} from {place}",
                 target.host
             ))?,
-            None => ctx
+            None => cx
                 .out
                 .text(&format!("No stored token for {}", target.host))?,
         }

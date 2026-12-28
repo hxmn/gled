@@ -1,7 +1,7 @@
 //! `gled push` against a mock GitLab: exact requests, confirmations, staleness, partial failures
 //! (PLAN-0009).
 
-mod common;
+mod harness;
 
 use std::path::PathBuf;
 
@@ -12,20 +12,20 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 const MR1: &str = "mrs/active/1-add-login-page.md";
 const THREAD: &str = "05a0aa49b339508621d0d36016558c1d666fe2e7";
 
-struct T {
-    tmp: tempfile::TempDir,
+struct Harness {
+    tempdir: tempfile::TempDir,
     server: MockServer,
 }
 
-impl T {
+impl Harness {
     async fn new() -> Self {
         let server = MockServer::start().await;
-        common::mount_fixtures(&server).await;
+        harness::mount_fixtures(&server).await;
         for (list, kind) in [
             ("merge_requests.json", "merge_requests"),
             ("issues.json", "issues"),
         ] {
-            for item in common::fixture(list).as_array().unwrap() {
+            for item in harness::fixture(list).as_array().unwrap() {
                 Mock::given(method("GET"))
                     .and(path(format!("/api/v4/projects/1/{kind}/{}", item["iid"])))
                     .respond_with(ResponseTemplate::new(200).set_body_json(item.clone()))
@@ -50,8 +50,11 @@ impl T {
             .mount(&server)
             .await;
         let tmp = tempfile::tempdir().unwrap();
-        common::fixture_workspace(&tmp.path().join("web"), &server.uri());
-        let t = Self { tmp, server };
+        harness::fixture_workspace(&tmp.path().join("web"), &server.uri());
+        let t = Self {
+            tempdir: tmp,
+            server,
+        };
         let out = t.gled().arg("pull").output().unwrap();
         assert!(
             out.status.success(),
@@ -60,21 +63,21 @@ impl T {
         );
         t
     }
-    fn ws(&self) -> PathBuf {
-        self.tmp.path().join("web")
+    fn workspace(&self) -> PathBuf {
+        self.tempdir.path().join("web")
     }
     fn gled(&self) -> assert_cmd::Command {
-        let mut c = common::gled(&self.tmp.path().join("cfg"));
-        c.arg("-C").arg(self.ws()).arg("--no-input");
+        let mut c = harness::gled(&self.tempdir.path().join("cfg"));
+        c.arg("-C").arg(self.workspace()).arg("--no-input");
         c
     }
-    fn read(&self, rel: &str) -> String {
-        std::fs::read_to_string(self.ws().join(rel)).unwrap()
+    fn read(&self, relative: &str) -> String {
+        std::fs::read_to_string(self.workspace().join(relative)).unwrap()
     }
-    fn edit(&self, rel: &str, from: &str, to: &str) {
-        let text = self.read(rel);
-        assert!(text.contains(from), "{rel} does not contain {from:?}");
-        std::fs::write(self.ws().join(rel), text.replacen(from, to, 1)).unwrap();
+    fn edit(&self, relative: &str, from: &str, to: &str) {
+        let text = self.read(relative);
+        assert!(text.contains(from), "{relative} does not contain {from:?}");
+        std::fs::write(self.workspace().join(relative), text.replacen(from, to, 1)).unwrap();
     }
     async fn writes(&self) -> Vec<Request> {
         self.server
@@ -97,13 +100,13 @@ impl T {
     }
 }
 
-fn body(r: &Request) -> Value {
-    serde_json::from_slice(&r.body).unwrap_or(Value::Null)
+fn body(request: &Request) -> Value {
+    serde_json::from_slice(&request.body).unwrap_or(Value::Null)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pushes_exact_requests_in_order() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.edit(MR1, "title: Add login page", "title: Login page");
     t.edit(MR1, "draft: false", "draft: true");
     t.edit(
@@ -181,9 +184,9 @@ async fn pushes_exact_requests_in_order() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn merges_and_deletions_need_explicit_flags() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.edit(MR1, "state: opened", "state: merged");
-    std::fs::remove_file(t.ws().join("wiki/home.md")).unwrap();
+    std::fs::remove_file(t.workspace().join("wiki/home.md")).unwrap();
     let (code, _) = t.push(&["--yes"]);
     assert_eq!(code, Some(3));
     let (code, _) = t.push(&["--yes", "--allow-merge"]);
@@ -209,9 +212,9 @@ async fn merges_and_deletions_need_explicit_flags() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_items_are_skipped() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     t.edit(MR1, "title: Add login page", "title: Local title");
-    let mut mr: Value = common::fixture("merge_requests.json")
+    let mut mr: Value = harness::fixture("merge_requests.json")
         .as_array()
         .unwrap()
         .iter()
@@ -243,7 +246,7 @@ async fn stale_items_are_skipped() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn partial_failure_keeps_only_what_failed() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("POST"))
         .and(path("/api/v4/projects/1/merge_requests/1/notes"))
         .respond_with(
@@ -296,7 +299,7 @@ async fn partial_failure_keeps_only_what_failed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn creates_new_issue_and_moves_the_file() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     let created = json!({
         "id": 500, "iid": 9, "title": "Broken link", "state": "opened", "description": "Describe the problem or the task.",
         "labels": ["bug"], "assignees": [], "author": {"id": 1, "username": "root"},
@@ -332,7 +335,7 @@ async fn creates_new_issue_and_moves_the_file() {
     assert_eq!(w.len(), 1);
     assert_eq!(body(&w[0])["title"], "Broken link");
     assert_eq!(body(&w[0])["labels"], "bug");
-    assert!(!t.ws().join("issues/new/broken-link.md").exists());
+    assert!(!t.workspace().join("issues/new/broken-link.md").exists());
     assert!(t.read("issues/open/9-broken-link.md").contains("iid: 9"));
     assert_eq!(
         report[0]["result"]["files"][0]["new_path"],
@@ -341,8 +344,8 @@ async fn creates_new_issue_and_moves_the_file() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn wiki_and_labels() {
-    let t = T::new().await;
+async fn wiki_pages_and_labels_are_pushed() {
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/projects/1/wikis/home"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"slug": "home", "title": "home", "format": "markdown", "content": "# Welcome\n\nProject wiki."})))
@@ -355,11 +358,11 @@ async fn wiki_and_labels() {
         .with_priority(1)
         .mount(&t.server)
         .await;
-    std::fs::write(t.ws().join("wiki/home.md"), "# Welcome\n\nEdited.\n").unwrap();
-    std::fs::write(t.ws().join("wiki/new-page.md"), "Hello\n").unwrap();
+    std::fs::write(t.workspace().join("wiki/home.md"), "# Welcome\n\nEdited.\n").unwrap();
+    std::fs::write(t.workspace().join("wiki/new-page.md"), "Hello\n").unwrap();
     let labels = t.read("labels.yaml");
     std::fs::write(
-        t.ws().join("labels.yaml"),
+        t.workspace().join("labels.yaml"),
         labels.replace("color: \"#FF0000\"", "color: \"#00FF00\"")
             + "- name: shiny\n  color: \"#123456\"\n  description: null\n  priority: null\n",
     )
@@ -391,7 +394,7 @@ async fn wiki_and_labels() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn blocked_plans_write_nothing() {
-    let t = T::new().await;
+    let t = Harness::new().await;
     Mock::given(method("GET"))
         .and(path("/api/v4/users"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))

@@ -155,8 +155,8 @@ pub enum InitError {
 }
 
 impl From<anyhow::Error> for InitError {
-    fn from(e: anyhow::Error) -> Self {
-        InitError::Other(format!("{e:#}"))
+    fn from(error: anyhow::Error) -> Self {
+        InitError::Other(format!("{error:#}"))
     }
 }
 
@@ -175,14 +175,14 @@ pub fn create_root(
         let store = ws.store()?;
         match entity {
             Entity::Project(p) => {
-                store.meta_set("project_id", &p.project.id.to_string())?;
-                store.meta_set("project_path", &p.project.path_with_namespace)?;
+                store.set_meta("project_id", &p.project.id.to_string())?;
+                store.set_meta("project_path", &p.project.path_with_namespace)?;
                 store.set_project(&p.raw)?;
             }
             Entity::Group(g) => {
-                store.meta_set("group_id", &g.group.id.to_string())?;
-                store.meta_set("group_path", &g.group.full_path)?;
-                store.set_group_info(&g.raw)?;
+                store.set_meta("group_id", &g.group.id.to_string())?;
+                store.set_meta("group_path", &g.group.full_path)?;
+                store.set_group(&g.raw)?;
             }
             Entity::Instance => {}
         }
@@ -250,16 +250,17 @@ pub fn create_children(root: &Workspace, target: &Target, planned: &Planned) -> 
 fn create_child(
     root: &Workspace,
     target: &Target,
-    p: &ProjectWithRaw,
-    rel: &Path,
+    project: &ProjectWithRaw,
+    relative: &Path,
     dir: &Path,
 ) -> Result<bool, InitError> {
-    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    let rel_str = relative.to_string_lossy().replace('\\', "/");
     if workspace::is_workspace(dir) {
         let existing = workspace::open(dir)?;
-        let id = existing.store()?.meta_get("project_id")?;
-        if existing.kind == Kind::Project && id.as_deref() == Some(&p.project.id.to_string()) {
-            root.store()?.index_upsert(&p.raw, &rel_str)?;
+        let id = existing.store()?.meta("project_id")?;
+        if existing.kind == Kind::Project && id.as_deref() == Some(&project.project.id.to_string())
+        {
+            root.store()?.index_upsert(&project.raw, &rel_str)?;
             return Ok(false);
         }
         return Err(InitError::Other(format!(
@@ -271,9 +272,9 @@ fn create_child(
     let res = (|| -> Result<(), InitError> {
         target.save_to(&ws)?;
         let store = ws.store()?;
-        store.meta_set("project_id", &p.project.id.to_string())?;
-        store.meta_set("project_path", &p.project.path_with_namespace)?;
-        store.set_project(&p.raw)?;
+        store.set_meta("project_id", &project.project.id.to_string())?;
+        store.set_meta("project_path", &project.project.path_with_namespace)?;
+        store.set_project(&project.raw)?;
         auth::save(
             Some(&ws),
             &target.host,
@@ -281,7 +282,7 @@ fn create_child(
             Backend::Inherit,
             None,
         )?;
-        root.store()?.index_upsert(&p.raw, &rel_str)?;
+        root.store()?.index_upsert(&project.raw, &rel_str)?;
         Ok(())
     })();
     if let Err(e) = res {
@@ -307,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn child_dirs() {
+    fn child_dirs_stay_inside_the_root() {
         assert_eq!(
             child_dir(Some("acme"), "acme/backend/api").unwrap(),
             PathBuf::from("backend/api")
@@ -324,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_and_planning() {
+    fn filters_decide_which_children_are_planned() {
         let f = Filters::new(&["acme/backend/**".into()], &["**/legacy-*".into()], false).unwrap();
         let planned = plan_children(
             Some("acme"),

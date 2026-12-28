@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use super::Ctx;
+use super::CommandContext;
 use super::mr::render_view;
 use super::project::{After, Local, Remote, act};
 use super::scaffold::{self, NewArgs};
@@ -13,9 +13,9 @@ use crate::doc::{Kind, build};
 use crate::exit::{Exit, ExitError};
 
 #[derive(Debug, Subcommand)]
-pub enum IssueCmd {
+pub enum IssueCommand {
     /// List issues (same as `gled list issues`)
-    List(Box<super::list::ListOpts>),
+    List(Box<super::list::ListOptions>),
     /// Show one issue from the local database
     View { iid: i64 },
     /// Scaffold issues/new/<slug>.md; `gled push` creates the issue
@@ -45,36 +45,38 @@ pub enum IssueCmd {
     },
 }
 
-fn done(ctx: &Ctx, text: String, body: Value) -> Result<Exit> {
-    if ctx.out.json {
-        ctx.out.json(&body)?;
+fn done(cx: &CommandContext, text: String, body: Value) -> Result<Exit> {
+    if cx.out.json {
+        cx.out.json(&body)?;
     } else {
-        ctx.out.text(&text)?;
+        cx.out.text(&text)?;
     }
     Ok(Exit::Ok)
 }
 
-pub fn run(ctx: &Ctx, cmd: IssueCmd) -> Result<Exit> {
-    match cmd {
-        IssueCmd::List(opts) => super::list::run_resource(ctx, crate::list::Res::Issues, *opts),
-        IssueCmd::View { iid } => {
-            let l = Local::open(ctx)?;
+pub fn run(cx: &CommandContext, command: IssueCommand) -> Result<Exit> {
+    match command {
+        IssueCommand::List(opts) => {
+            super::list::run_resource(cx, crate::list::Resource::Issues, *opts)
+        }
+        IssueCommand::View { iid } => {
+            let l = Local::open(cx)?;
             let d = build::issue_document(&l.store, iid, l.build_options())?.ok_or_else(|| {
                 ExitError::new(
                     Exit::Error,
                     format!("#{iid} is not in the local database (run `gled pull`)"),
                 )
             })?;
-            let path = l.store.doc_get("issue", &iid.to_string())?.map(|r| r.path);
-            if ctx.out.json {
-                ctx.out.json(&json!({"document": d, "path": path}))?;
+            let path = l.store.document("issue", &iid.to_string())?.map(|r| r.path);
+            if cx.out.json {
+                cx.out.json(&json!({"document": d, "path": path}))?;
             } else {
-                ctx.out.text(&render_view(&d, path.as_deref(), "#"))?;
+                cx.out.text(&render_view(&d, path.as_deref(), "#"))?;
             }
             Ok(Exit::Ok)
         }
-        IssueCmd::New { title } => scaffold::run(
-            ctx,
+        IssueCommand::New { title } => scaffold::run(
+            cx,
             Kind::Issue,
             NewArgs {
                 title,
@@ -82,48 +84,48 @@ pub fn run(ctx: &Ctx, cmd: IssueCmd) -> Result<Exit> {
                 target: None,
             },
         ),
-        IssueCmd::Comment { iid, message, yes } => {
-            let r = Remote::open(ctx)?;
+        IssueCommand::Comment { iid, message, yes } => {
+            let r = Remote::open(cx)?;
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "issue comment",
                 &format!("#{iid}"),
                 &format!("Comment on #{iid}"),
                 yes,
-                w::create_note(r.local.pid, Noteable::Issue, iid, &message),
+                w::create_note(r.local.project_id, Noteable::Issue, iid, &message),
                 After::Item(Kind::Issue, iid),
             )?;
-            done(ctx, format!("Commented on #{iid}"), body)
+            done(cx, format!("Commented on #{iid}"), body)
         }
-        IssueCmd::Close { iid, yes } => state_event(ctx, iid, "close", yes),
-        IssueCmd::Reopen { iid, yes } => state_event(ctx, iid, "reopen", yes),
+        IssueCommand::Close { iid, yes } => state_event(cx, iid, "close", yes),
+        IssueCommand::Reopen { iid, yes } => state_event(cx, iid, "reopen", yes),
     }
 }
 
-fn state_event(ctx: &Ctx, iid: i64, ev: &str, yes: bool) -> Result<Exit> {
-    let r = Remote::open(ctx)?;
-    let verb = if ev == "close" { "Close" } else { "Reopen" };
+fn state_event(cx: &CommandContext, iid: i64, event: &str, yes: bool) -> Result<Exit> {
+    let r = Remote::open(cx)?;
+    let verb = if event == "close" { "Close" } else { "Reopen" };
     let body = act(
-        ctx,
+        cx,
         &r,
-        &format!("issue {ev}"),
+        &format!("issue {event}"),
         &format!("#{iid}"),
         &format!("{verb} #{iid}"),
         yes,
         w::update_item(
-            r.local.pid,
+            r.local.project_id,
             Noteable::Issue,
             iid,
-            json!({"state_event": ev}),
+            json!({"state_event": event}),
         ),
         After::Item(Kind::Issue, iid),
     )?;
     done(
-        ctx,
+        cx,
         format!(
             "#{iid}: {}",
-            body.get("state").and_then(Value::as_str).unwrap_or(ev)
+            body.get("state").and_then(Value::as_str).unwrap_or(event)
         ),
         body,
     )

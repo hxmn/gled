@@ -9,14 +9,15 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use super::{
-    Ctx, Db, GroupReport, Options, Progress, ProjectReport, Result, Step, SyncError, pull_project,
+    Db, GroupReport, Options, Progress, ProjectReport, PullContext, Result, Step, SyncError,
+    pull_project,
 };
 use crate::api::Client;
-use crate::api::endpoints::data as ep;
+use crate::api::endpoints::read as ep;
 use crate::api::endpoints::{groups, projects};
 use crate::init::{self, ChildOutcome, Filters};
 use crate::session::Target;
-use crate::store::data;
+use crate::store::mirror;
 use crate::workspace::{self, Kind, Workspace};
 
 /// Recursive-init filters persisted in the root's `meta.init_filters`.
@@ -51,16 +52,16 @@ impl RootReport {
 }
 
 /// Download artifact archives / generic package files when enabled.
-pub(crate) async fn blobs(ctx: &Ctx) -> Result<GroupReport> {
-    let blobs_dir = ctx.root.join(workspace::GLED_DIR).join("blobs");
-    let max = ctx.opts.max_blob;
+pub(crate) async fn blobs(cx: &PullContext) -> Result<GroupReport> {
+    let blobs_dir = cx.root.join(workspace::GLED_DIR).join("blobs");
+    let max = cx.options.max_blob;
     let mut todo: Vec<(String, i64, crate::api::Request, PathBuf, i64)> = Vec::new();
     let mut too_big = 0;
-    if ctx.opts.artifacts {
-        let rows: Vec<(i64, String)> = ctx
+    if cx.options.artifacts {
+        let rows: Vec<(i64, String)> = cx
             .db
             .run(|s| {
-                let mut st = s.conn().prepare(
+                let mut st = s.connection().prepare(
                     "SELECT id, raw FROM jobs WHERE artifacts_size > 0 AND erased_at IS NULL ORDER BY id",
                 )?;
                 let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -86,17 +87,17 @@ pub(crate) async fn blobs(ctx: &Ctx) -> Result<GroupReport> {
             todo.push((
                 "artifact".into(),
                 id,
-                ep::job_artifacts_archive(ctx.pid, id),
+                ep::job_artifacts_archive(cx.project_id, id),
                 rel,
                 size,
             ));
         }
     }
-    if ctx.opts.packages {
-        let rows: Vec<(i64, i64, String, String, String, i64)> = ctx
+    if cx.options.packages {
+        let rows: Vec<(i64, i64, String, String, String, i64)> = cx
             .db
             .run(|s| {
-                let mut st = s.conn().prepare(
+                let mut st = s.connection().prepare(
                     "SELECT f.id, p.id, p.name, COALESCE(p.version, ''), f.file_name, COALESCE(f.size, 0)
                      FROM package_files f JOIN packages p ON p.id = f.package_id
                      WHERE p.package_type = 'generic' ORDER BY f.id",
@@ -116,7 +117,7 @@ pub(crate) async fn blobs(ctx: &Ctx) -> Result<GroupReport> {
             todo.push((
                 "package_file".into(),
                 fid,
-                ep::generic_package_file(ctx.pid, &name, &version, &file),
+                ep::generic_package_file(cx.project_id, &name, &version, &file),
                 rel,
                 size,
             ));
@@ -127,17 +128,17 @@ pub(crate) async fn blobs(ctx: &Ctx) -> Result<GroupReport> {
     let mut failures = Vec::new();
     for (kind, id, req, rel, size) in todo {
         let (k, db_kind) = (kind.clone(), kind);
-        let existing = ctx.db.run(move |s| Ok(s.blob_size(&k, id)?)).await?;
+        let existing = cx.db.run(move |s| Ok(s.blob_size(&k, id)?)).await?;
         let dest = blobs_dir.join(&rel);
         if existing == Some(size) && dest.is_file() {
             present += 1;
             continue;
         }
-        match ctx.client.download(&req, &dest, max).await {
+        match cx.client.download(&req, &dest, max).await {
             Ok(n) => {
                 downloaded += 1;
                 let rel_s = rel.display().to_string();
-                ctx.db
+                cx.db
                     .run(move |s| Ok(s.record_blob(&db_kind, id, &rel_s, n as i64)?))
                     .await?;
             }
@@ -163,31 +164,36 @@ pub type OptionsFor = Arc<dyn Fn(&Workspace) -> Options + Send + Sync>;
 /// Pull a group/instance root: its own data, the project index, then every child project.
 pub async fn pull_root(
     client: &Client,
-    ws: &Workspace,
-    opts: &Options,
-    opts_for: OptionsFor,
+    workspace: &Workspace,
+    options: &Options,
+    options_for: OptionsFor,
     jobs: usize,
     progress: Progress,
 ) -> Result<RootReport> {
-    let store = ws.store().map_err(|e| SyncError::Other(e.to_string()))?;
+    let store = workspace
+        .store()
+        .map_err(|e| SyncError::Other(e.to_string()))?;
     let filters: InitFilters = store
-        .meta_get("init_filters")?
+        .meta("init_filters")?
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let group_id: Option<u64> = store.meta_get("group_id")?.and_then(|s| s.parse().ok());
+    let group_id: Option<u64> = store.meta("group_id")?.and_then(|s| s.parse().ok());
     let db = Db::new(store);
-    let label = ws.root.display().to_string();
+    let label = workspace.root.display().to_string();
     let mut reports = Vec::new();
 
     if let Some(gid) = group_id {
         progress(&label, Step::Phase("group"));
-        reports.extend(group_data(client, &db, gid, opts).await);
-    } else if opts.users_all && opts.wants("members") {
+        reports.extend(pull_group(client, &db, gid, options).await);
+    } else if options.users_all && options.wants("members") {
         progress(&label, Step::Phase("users"));
         match client.pager(ep::users_all()).all().await {
             Ok(users) => {
                 let n = users.len();
-                match db.tx(move |c| Ok(data::upsert_users(c, &users)?)).await {
+                match db
+                    .transact(move |c| Ok(mirror::upsert_users(c, &users)?))
+                    .await
+                {
                     Ok(()) => reports.push(GroupReport::ok("users", n)),
                     Err(e) => reports.push(GroupReport::failed("users", &e)),
                 }
@@ -196,11 +202,11 @@ pub async fn pull_root(
         }
     }
 
-    let (files_group, _) = super::materialize(&db, &ws.root, ws.kind, opts).await;
+    let (files_group, _) = super::materialize(&db, &workspace.root, workspace.kind, options).await;
     reports.push(files_group);
 
     progress(&label, Step::Phase("projects"));
-    let target = Target::from_workspace(ws)
+    let target = Target::from_workspace(workspace)
         .map_err(|e| SyncError::Other(e.to_string()))?
         .ok_or_else(|| SyncError::Other("root workspace has no base_url".into()))?;
     let listed = match group_id {
@@ -220,7 +226,7 @@ pub async fn pull_root(
     };
     let listed = projects::decode_all(listed)?;
     let prefix = match group_id {
-        Some(_) => db.run(|s| Ok(s.meta_get("group_path")?)).await?,
+        Some(_) => db.run(|s| Ok(s.meta("group_path")?)).await?,
         None => None,
     };
     let f = Filters::new(&filters.include, &filters.exclude, filters.include_archived)
@@ -240,7 +246,7 @@ pub async fn pull_root(
         .map(|(p, _)| p.project.path_with_namespace.clone())
         .collect();
     let gone: Vec<String> = known.difference(&listed_paths).cloned().collect();
-    let outcomes = init::create_children(ws, &target, &planned);
+    let outcomes = init::create_children(workspace, &target, &planned);
     let mut new_projects = Vec::new();
     for o in &outcomes {
         match o {
@@ -259,7 +265,7 @@ pub async fn pull_root(
     let children: Vec<PathBuf> = planned
         .children
         .iter()
-        .map(|(_, rel)| ws.root.join(rel))
+        .map(|(_, rel)| workspace.root.join(rel))
         .collect();
     progress(&label, Step::Projects(children.len()));
     let mut set = JoinSet::new();
@@ -271,7 +277,7 @@ pub async fn pull_root(
             }
         }
         let client = client.clone();
-        let opts_for = opts_for.clone();
+        let opts_for = options_for.clone();
         let progress = progress.clone();
         set.spawn(async move {
             match workspace::open(&dir) {
@@ -299,8 +305,8 @@ pub async fn pull_root(
     }
     results.sort_by(|a, b| a.project.cmp(&b.project));
     Ok(RootReport {
-        root: ws.root.clone(),
-        kind: ws.kind,
+        root: workspace.root.clone(),
+        kind: workspace.kind,
         groups: reports,
         new_projects,
         gone_projects: gone,
@@ -308,34 +314,43 @@ pub async fn pull_root(
     })
 }
 
-async fn group_data(client: &Client, db: &Db, gid: u64, opts: &Options) -> Vec<GroupReport> {
+async fn pull_group(
+    client: &Client,
+    db: &Db,
+    group_id: u64,
+    options: &Options,
+) -> Vec<GroupReport> {
     let mut out = Vec::new();
-    match groups::get(client, &gid.to_string()).await {
+    match groups::get(client, &group_id.to_string()).await {
         Ok(g) => {
             let raw = g.raw;
-            if let Err(e) = db.run(move |s| Ok(s.set_group_info(&raw)?)).await {
+            if let Err(e) = db.run(move |s| Ok(s.set_group(&raw)?)).await {
                 out.push(GroupReport::failed("group", &e));
             }
         }
         Err(e) => out.push(GroupReport::failed("group", &e.into())),
     }
     let jobs: [(&'static str, crate::api::Request, Writer); 3] = [
-        ("labels", ep::group_labels(gid), data::replace_labels),
+        ("labels", ep::group_labels(group_id), mirror::replace_labels),
         (
             "milestones",
-            ep::group_milestones(gid),
-            data::replace_milestones,
+            ep::group_milestones(group_id),
+            mirror::replace_milestones,
         ),
-        ("members", ep::group_members_all(gid), data::replace_members),
+        (
+            "members",
+            ep::group_members_all(group_id),
+            mirror::replace_members,
+        ),
     ];
     for (name, req, write) in jobs {
-        if !opts.wants(name) {
+        if !options.wants(name) {
             continue;
         }
         match client.pager(req).all().await {
             Ok(items) => {
                 let n = items.len();
-                match db.tx(move |c| Ok(write(c, &items)?)).await {
+                match db.transact(move |c| Ok(write(c, &items)?)).await {
                     Ok(()) => out.push(GroupReport::ok(name, n)),
                     Err(e) => out.push(GroupReport::failed(name, &e)),
                 }
@@ -344,12 +359,12 @@ async fn group_data(client: &Client, db: &Db, gid: u64, opts: &Options) -> Vec<G
         }
     }
     // Epics are Premium, so GitLab CE answers 403 or 404 (ADR-0004).
-    match client.pager(ep::group_epics(gid)).all().await {
+    match client.pager(ep::group_epics(group_id)).all().await {
         Ok(items) => {
             let n = items.len();
             let r = db
-                .tx(move |c| {
-                    data::replace_epics(c, &items)?;
+                .transact(move |c| {
+                    mirror::replace_epics(c, &items)?;
                     Ok(())
                 })
                 .await;

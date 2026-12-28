@@ -7,11 +7,11 @@ use anyhow::{Context as _, Result};
 use clap::Args;
 use serde::Serialize;
 
-use super::Ctx;
+use super::CommandContext;
 use super::auth::verify;
 use crate::api::endpoints::{groups, projects};
 use crate::api::{ApiError, Client};
-use crate::auth::{self, Backend, CredSource, glab};
+use crate::auth::{self, Backend, CredentialSource, glab};
 use crate::config::Config;
 use crate::exit::{Exit, ExitError};
 use crate::init::{self, ChildOutcome, Entity, Filters, Skipped};
@@ -95,11 +95,11 @@ struct Report {
     skipped: Vec<Skipped>,
 }
 
-pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
-    let interactive = ui::interactive(ctx.global.no_input);
+pub fn run(cx: &CommandContext, args: InitArgs) -> Result<Exit> {
+    let interactive = ui::interactive(cx.global.no_input);
     let dir = match &args.target_dir {
-        Some(d) => ctx.cwd.join(d),
-        None => ctx.cwd.clone(),
+        Some(d) => cx.current_dir.join(d),
+        None => cx.current_dir.clone(),
     };
     if workspace::is_workspace(&dir) {
         return Err(ExitError::usage(format!(
@@ -141,8 +141,8 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
         (None, _) => return Err(ExitError::usage("missing --url <gitlab url>").into()),
     };
 
-    let (token, inherited) = obtain_token(ctx, &args, &target, ancestors.as_ref(), interactive)?;
-    let v = ctx.block_on(verify(&cfg, &target, token.clone()))?;
+    let (token, inherited) = obtain_token(cx, &args, &target, ancestors.as_ref(), interactive)?;
+    let v = cx.block_on(verify(&cfg, &target, token.clone()))?;
     eprintln!(
         "Logged in to {} as {} (GitLab {})",
         target.display_url(),
@@ -153,7 +153,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
     let backend = choose_backend(&args, inherited, interactive)?;
 
     let client = session::client(&cfg, &target, token.clone())?;
-    let entity = ctx.block_on(choose_entity(&client, &args, interactive, &target))?;
+    let entity = cx.block_on(choose_entity(&client, &args, interactive, &target))?;
 
     match entity {
         Entity::Project(p) => {
@@ -171,7 +171,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                 children: vec![],
                 skipped: vec![],
             };
-            finish(ctx, &report, args.no_pull, Exit::Ok)
+            finish(cx, &report, args.no_pull, Exit::Ok)
         }
         entity => {
             let filters = Filters::new(&args.include, &args.exclude, args.include_archived)
@@ -180,7 +180,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                 Entity::Group(g) => (
                     Some(g.group.full_path.clone()),
                     g.group.full_path.clone(),
-                    ctx.block_on(group_projects(&client, g.group.id, args.include_archived))?,
+                    cx.block_on(group_projects(&client, g.group.id, args.include_archived))?,
                 ),
                 _ => {
                     if args.all_visible && target.host == "gitlab.com" {
@@ -192,7 +192,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                     (
                         None,
                         target.host.clone(),
-                        ctx.block_on(instance_projects(
+                        cx.block_on(instance_projects(
                             &client,
                             !args.all_visible,
                             args.include_archived,
@@ -225,7 +225,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                 all_visible: args.all_visible,
             };
             ws.store()?
-                .meta_set("init_filters", &serde_json::to_string(&filters)?)?;
+                .set_meta("init_filters", &serde_json::to_string(&filters)?)?;
             let children = init::create_children(&ws, &target, &planned);
             let failed = children
                 .iter()
@@ -241,7 +241,7 @@ pub fn run(ctx: &Ctx, args: InitArgs) -> Result<Exit> {
                 skipped: planned.skipped,
             };
             finish(
-                ctx,
+                cx,
                 &report,
                 args.no_pull,
                 if failed { Exit::Partial } else { Exit::Ok },
@@ -255,7 +255,7 @@ fn nearest_existing(dir: &Path) -> &Path {
 }
 
 fn obtain_token(
-    ctx: &Ctx,
+    cx: &CommandContext,
     args: &InitArgs,
     target: &Target,
     ancestors: Option<&workspace::Chain>,
@@ -281,7 +281,7 @@ fn obtain_token(
     if let Some(cred) = auth::resolve(ancestors, &target.host, |k| std::env::var(k).ok())? {
         let inherited = matches!(
             cred.source,
-            CredSource::Db { .. } | CredSource::Keyring { .. }
+            CredentialSource::Db { .. } | CredentialSource::Keyring { .. }
         ) && ancestors.is_some();
         eprintln!("Using the token from {}", cred.source);
         return Ok((cred.token, inherited));
@@ -302,7 +302,7 @@ fn obtain_token(
         ))?;
         return Ok((Secret::new(t.trim()), false));
     }
-    let _ = ctx;
+    let _ = cx;
     Err(ExitError::usage(
         "no token: pass --token-stdin or --token-env VAR, set GLED_TOKEN, or use --from-glab",
     )
@@ -414,15 +414,15 @@ async fn choose_entity(
     }
 }
 
-fn not_found_hint(what: &str, e: ApiError) -> anyhow::Error {
-    if e.is_not_found() {
+fn not_found_hint(what: &str, error: ApiError) -> anyhow::Error {
+    if error.is_not_found() {
         ExitError::new(
             Exit::Error,
             format!("{what} not found, or the token cannot see it (use the full path, e.g. group/subgroup/project)"),
         )
         .into()
     } else {
-        e.into()
+        error.into()
     }
 }
 
@@ -499,77 +499,81 @@ async fn instance_projects(
 }
 
 fn record_verification(
-    ws: &workspace::Workspace,
+    workspace: &workspace::Workspace,
     target: &Target,
-    v: &super::auth::Verification,
+    verification: &super::auth::Verification,
 ) -> Result<()> {
-    let scopes = v
+    let scopes = verification
         .token
         .as_ref()
         .map(|t| serde_json::to_string(&t.scopes))
         .transpose()?;
-    ws.store()?.cred_set_verification(
+    workspace.store()?.set_verification(
         &target.host,
-        v.user.id as i64,
-        &v.user.username,
+        verification.user.id as i64,
+        &verification.user.username,
         scopes.as_deref(),
-        v.token.as_ref().and_then(|t| t.expires_at.as_deref()),
+        verification
+            .token
+            .as_ref()
+            .and_then(|t| t.expires_at.as_deref()),
         &jiff::Timestamp::now().to_string(),
     )?;
     Ok(())
 }
 
-fn finish(ctx: &Ctx, r: &Report, no_pull: bool, exit: Exit) -> Result<Exit> {
+fn finish(cx: &CommandContext, report: &Report, no_pull: bool, exit: Exit) -> Result<Exit> {
     if no_pull {
-        if ctx.out.json {
-            ctx.out.json(r)?;
+        if cx.out.json {
+            cx.out.json(report)?;
         } else {
-            ctx.out.text(&report_text(r, true))?;
+            cx.out.text(&report_text(report, true))?;
         }
         return Ok(exit);
     }
-    if !ctx.out.json {
-        ctx.out.text(&report_text(r, false))?;
+    if !cx.out.json {
+        cx.out.text(&report_text(report, false))?;
     }
-    let pulled = super::pull::pull_dir(ctx, &r.root, &super::pull::PullArgs::default());
+    let pulled = super::pull::pull_dir(cx, &report.root, &super::pull::PullArgs::default());
     let pulled = match pulled {
         Ok(p) => p,
         Err(e) => {
-            if ctx.out.json {
-                ctx.out
-                    .json(&serde_json::json!({"init": r, "pull": {"error": format!("{e:#}")}}))?;
+            if cx.out.json {
+                cx.out.json(
+                    &serde_json::json!({"init": report, "pull": {"error": format!("{e:#}")}}),
+                )?;
             }
             return Err(e.context("the workspace was created, but the first pull failed; fix the problem and run `gled pull`"));
         }
     };
-    if ctx.out.json {
-        ctx.out
-            .json(&serde_json::json!({"init": r, "pull": pulled.json}))?;
+    if cx.out.json {
+        cx.out
+            .json(&serde_json::json!({"init": report, "pull": pulled.json}))?;
     } else {
-        ctx.out.text(&pulled.text)?;
+        cx.out.text(&pulled.text)?;
     }
     Ok(if exit != Exit::Ok { exit } else { pulled.exit })
 }
 
-fn report_text(r: &Report, no_pull: bool) -> String {
+fn report_text(report: &Report, no_pull: bool) -> String {
     let mut lines = Vec::new();
-    let entity = r.entity.as_deref().unwrap_or("");
-    match r.kind {
+    let entity = report.entity.as_deref().unwrap_or("");
+    match report.kind {
         Kind::Project => lines.push(format!(
             "Initialized project workspace for {entity} in {}",
-            r.root.display()
+            report.root.display()
         )),
         kind => {
-            let created = r
+            let created = report
                 .children
                 .iter()
                 .filter(|c| matches!(c, ChildOutcome::Created { .. }))
                 .count();
             lines.push(format!(
                 "Initialized {kind} workspace for {entity} in {} ({created} project(s))",
-                r.root.display()
+                report.root.display()
             ));
-            for c in &r.children {
+            for c in &report.children {
                 lines.push(match c {
                     ChildOutcome::Created { path, dir } => {
                         format!("  created   {:<40} {path}", dir.display())
@@ -582,14 +586,14 @@ fn report_text(r: &Report, no_pull: bool) -> String {
                     }
                 });
             }
-            for s in &r.skipped {
+            for s in &report.skipped {
                 lines.push(format!("  skipped   {:<40} {}", s.path, s.reason));
             }
         }
     }
     lines.push(format!(
         "  GitLab: {} as {} (token: {})",
-        r.url, r.user, r.store
+        report.url, report.user, report.store
     ));
     if no_pull {
         lines.push(

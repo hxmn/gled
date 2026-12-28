@@ -6,34 +6,34 @@ use std::time::Duration;
 
 use indicatif::{ProgressBar, ProgressFinish, ProgressStyle};
 
-use super::Ctx;
+use super::CommandContext;
 
 /// Whether progress output is wanted: stderr is a terminal, and neither `--json` nor `-q`.
-pub fn enabled(ctx: &Ctx) -> bool {
-    !ctx.out.json && !ctx.global.quiet && std::io::stderr().is_terminal()
+pub fn enabled(cx: &CommandContext) -> bool {
+    !cx.out.json && !cx.global.quiet && std::io::stderr().is_terminal()
 }
 
 /// A ticking spinner showing `msg`, or `None` when progress is disabled.
-pub fn spinner(ctx: &Ctx, template: &str, msg: &str) -> Option<ProgressBar> {
-    if !enabled(ctx) {
+pub fn spinner(cx: &CommandContext, template: &str, text: &str) -> Option<ProgressBar> {
+    if !enabled(cx) {
         return None;
     }
     // Clearing on drop leaves no stale line above an error (ADR-0021).
     let pb = ProgressBar::new_spinner().with_finish(ProgressFinish::AndClear);
     pb.set_style(style(template));
-    pb.set_message(msg.to_string());
+    pb.set_message(text.to_string());
     pb.enable_steady_tick(Duration::from_millis(120));
     Some(pb)
 }
 
 /// A bar of `len` steps showing `msg`, or `None` when progress is disabled.
-pub fn bar(ctx: &Ctx, len: u64, template: &str, msg: &str) -> Option<ProgressBar> {
-    if !enabled(ctx) {
+pub fn bar(cx: &CommandContext, len: u64, template: &str, text: &str) -> Option<ProgressBar> {
+    if !enabled(cx) {
         return None;
     }
     let pb = ProgressBar::new(len).with_finish(ProgressFinish::AndClear);
     pb.set_style(bar_style(template));
-    pb.set_message(msg.to_string());
+    pb.set_message(text.to_string());
     pb.enable_steady_tick(Duration::from_millis(120));
     Some(pb)
 }
@@ -52,7 +52,7 @@ pub fn style(template: &str) -> ProgressStyle {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn templates_are_valid() {
+    fn progress_templates_are_valid() {
         for t in [
             super::super::pull::SPIN,
             super::super::pull::BAR,

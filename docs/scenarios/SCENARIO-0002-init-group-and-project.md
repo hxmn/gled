@@ -1,6 +1,6 @@
 # SCENARIO-0002: Initialize a group and a project
 
-- Test: `init_group_and_project` in `tests/e2e.rs`
+- Test: `groups_and_projects_are_initialized` in `tests/e2e.rs`
 
 ## Given
 

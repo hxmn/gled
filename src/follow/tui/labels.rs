@@ -5,14 +5,14 @@ use std::collections::{HashMap, VecDeque};
 const KEYS: &[u8] = b"asdfghjkl";
 const CAPACITY: usize = KEYS.len() * KEYS.len();
 
-fn nth(n: usize) -> String {
-    let (a, b) = (KEYS[n / KEYS.len()], KEYS[n % KEYS.len()]);
+fn nth(index: usize) -> String {
+    let (a, b) = (KEYS[index / KEYS.len()], KEYS[index % KEYS.len()]);
     String::from_utf8(vec![a, b]).expect("ASCII")
 }
 
-/// Whether `c` can start or continue a label.
-pub fn is_label_key(c: char) -> bool {
-    c.is_ascii() && KEYS.contains(&(c as u8))
+/// Whether `key` can start or continue a label.
+pub fn is_label_key(key: char) -> bool {
+    key.is_ascii() && KEYS.contains(&(key as u8))
 }
 
 #[derive(Debug, Default)]
@@ -76,7 +76,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stable_and_recycled() {
+    fn labels_are_stable_and_reused_after_release() {
         let mut l = Labels::default();
         assert_eq!(l.assign("job:1"), "aa");
         assert_eq!(l.assign("job:2"), "as");

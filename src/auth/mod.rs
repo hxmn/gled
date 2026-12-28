@@ -64,8 +64,8 @@ impl fmt::Display for Backend {
 
 impl FromStr for Backend {
     type Err = String;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
             "db" => Ok(Backend::Db),
             "keyring" => Ok(Backend::Keyring),
             "hosts-file" => Ok(Backend::HostsFile),
@@ -78,22 +78,22 @@ impl FromStr for Backend {
 /// Where a resolved token came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum CredSource {
+pub enum CredentialSource {
     Env { var: String },
     Db { workspace: PathBuf },
     Keyring { host: String },
     HostsFile { path: PathBuf },
 }
 
-impl fmt::Display for CredSource {
+impl fmt::Display for CredentialSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CredSource::Env { var } => write!(f, "environment variable {var}"),
-            CredSource::Db { workspace } => {
+            CredentialSource::Env { var } => write!(f, "environment variable {var}"),
+            CredentialSource::Db { workspace } => {
                 write!(f, "workspace database ({})", workspace.display())
             }
-            CredSource::Keyring { host } => write!(f, "OS keyring (gled/{host})"),
-            CredSource::HostsFile { path } => write!(f, "hosts file ({})", path.display()),
+            CredentialSource::Keyring { host } => write!(f, "OS keyring (gled/{host})"),
+            CredentialSource::HostsFile { path } => write!(f, "hosts file ({})", path.display()),
         }
     }
 }
@@ -101,7 +101,7 @@ impl fmt::Display for CredSource {
 #[derive(Debug, Clone)]
 pub struct Credential {
     pub token: Secret,
-    pub source: CredSource,
+    pub source: CredentialSource,
 }
 
 /// Look up the token for `host`: `GLED_TOKEN`, `GITLAB_TOKEN`, the workspace chain (nearest
@@ -115,7 +115,7 @@ pub fn resolve(
         if let Some(t) = env(var).filter(|t| !t.trim().is_empty()) {
             return Ok(Some(Credential {
                 token: Secret::new(t.trim()),
-                source: CredSource::Env { var: var.into() },
+                source: CredentialSource::Env { var: var.into() },
             }));
         }
     }
@@ -131,15 +131,15 @@ pub fn resolve(
     {
         return Ok(Some(Credential {
             token,
-            source: CredSource::HostsFile { path },
+            source: CredentialSource::HostsFile { path },
         }));
     }
     Ok(None)
 }
 
-fn from_workspace(ws: &Workspace, host: &str) -> Result<Option<Credential>, AuthError> {
-    let store = ws.store()?;
-    let Some(row) = store.cred_get(host)? else {
+fn from_workspace(workspace: &Workspace, host: &str) -> Result<Option<Credential>, AuthError> {
+    let store = workspace.store()?;
+    let Some(row) = store.credentials(host)? else {
         return Ok(None);
     };
     let backend: Backend = row.backend.parse().map_err(AuthError::Other)?;
@@ -149,19 +149,19 @@ fn from_workspace(ws: &Workspace, host: &str) -> Result<Option<Credential>, Auth
             .filter(|t| !t.trim().is_empty())
             .map(|t| Credential {
                 token: Secret::new(t),
-                source: CredSource::Db {
-                    workspace: ws.root.clone(),
+                source: CredentialSource::Db {
+                    workspace: workspace.root.clone(),
                 },
             }),
         Backend::Keyring => keyring::get(host)?.map(|token| Credential {
             token,
-            source: CredSource::Keyring { host: host.into() },
+            source: CredentialSource::Keyring { host: host.into() },
         }),
         Backend::HostsFile => {
             let path = hosts::default_path().ok_or(AuthError::NoConfigDir)?;
             hosts::get(&path, host)?.map(|token| Credential {
                 token,
-                source: CredSource::HostsFile { path },
+                source: CredentialSource::HostsFile { path },
             })
         }
         Backend::Inherit => None,
@@ -171,7 +171,7 @@ fn from_workspace(ws: &Workspace, host: &str) -> Result<Option<Credential>, Auth
 /// Save `token` for `host` with `backend`, recording the choice in the workspace (if any).
 /// Without a workspace only `keyring` and `hosts-file` are possible.
 pub fn save(
-    ws: Option<&Workspace>,
+    workspace: Option<&Workspace>,
     host: &str,
     base_url: &str,
     backend: Backend,
@@ -185,13 +185,13 @@ pub fn save(
         }
         Backend::Db | Backend::Inherit => {}
     }
-    match (ws, backend) {
+    match (workspace, backend) {
         (Some(ws), _) => {
             let db_token = (backend == Backend::Db)
                 .then(|| require(token).map(|t| t.expose().to_string()))
                 .transpose()?;
             ws.store()?
-                .cred_set(host, base_url, backend.as_str(), db_token.as_deref())?;
+                .set_credentials(host, base_url, backend.as_str(), db_token.as_deref())?;
         }
         (None, Backend::Db | Backend::Inherit) => {
             return Err(AuthError::Other(format!(
@@ -211,14 +211,14 @@ fn require(token: Option<&Secret>) -> Result<&Secret, AuthError> {
 
 /// Remove the stored token for `host` from wherever the workspace (or hosts file) keeps it.
 /// Returns a description of what was removed, if anything.
-pub fn forget(ws: Option<&Workspace>, host: &str) -> Result<Option<String>, AuthError> {
-    if let Some(ws) = ws {
+pub fn forget(workspace: Option<&Workspace>, host: &str) -> Result<Option<String>, AuthError> {
+    if let Some(ws) = workspace {
         let store = ws.store()?;
-        if let Some(row) = store.cred_get(host)? {
+        if let Some(row) = store.credentials(host)? {
             let backend: Backend = row.backend.parse().map_err(AuthError::Other)?;
             return Ok(match backend {
                 Backend::Db => store
-                    .cred_clear_token(host)?
+                    .clear_token(host)?
                     .then(|| format!("workspace database ({})", ws.root.display())),
                 Backend::Keyring => keyring::delete(host)?.then(|| "OS keyring".to_string()),
                 Backend::HostsFile => {
@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn precedence_env_workspace_inherit_hosts() {
+    fn tokens_resolve_in_precedence_order() {
         let _g = ENV_LOCK.lock().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         // SAFETY: tests touching the environment hold ENV_LOCK.
@@ -267,7 +267,7 @@ mod tests {
         .unwrap();
         let c = resolve(Some(&chain), host, no_env).unwrap().unwrap();
         assert_eq!(c.token.expose(), "h");
-        assert!(matches!(c.source, CredSource::HostsFile { .. }));
+        assert!(matches!(c.source, CredentialSource::HostsFile { .. }));
 
         save(
             Some(&group),
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(c.token.expose(), "g");
         assert_eq!(
             c.source,
-            CredSource::Db {
+            CredentialSource::Db {
                 workspace: group.root.clone()
             }
         );

@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use super::Ctx;
+use super::CommandContext;
 use super::project::{After, Local, Remote, act, confirm};
 use super::scaffold::{self, NewArgs};
 use crate::api::endpoints::actions as a;
@@ -13,9 +13,9 @@ use crate::doc::{self, Kind, build};
 use crate::exit::{Exit, ExitError};
 
 #[derive(Debug, Subcommand)]
-pub enum MrCmd {
+pub enum MrCommand {
     /// List merge requests (same as `gled list mrs`)
-    List(Box<super::list::ListOpts>),
+    List(Box<super::list::ListOptions>),
     /// Show one merge request from the local database
     View { iid: i64 },
     /// Scaffold mrs/new/<slug>.md; `gled push` creates the merge request
@@ -110,7 +110,7 @@ pub enum MrCmd {
 fn head_sha(local: &Local, iid: i64) -> Option<String> {
     local
         .store
-        .conn()
+        .connection()
         .query_row(
             "SELECT sha FROM merge_requests WHERE iid = ?1",
             [iid],
@@ -120,25 +120,25 @@ fn head_sha(local: &Local, iid: i64) -> Option<String> {
         .flatten()
 }
 
-fn done(ctx: &Ctx, text: String, body: Value) -> Result<Exit> {
-    if ctx.out.json {
-        ctx.out.json(&body)?;
+fn done(cx: &CommandContext, text: String, body: Value) -> Result<Exit> {
+    if cx.out.json {
+        cx.out.json(&body)?;
     } else {
-        ctx.out.text(&text)?;
+        cx.out.text(&text)?;
     }
     Ok(Exit::Ok)
 }
 
-pub fn run(ctx: &Ctx, cmd: MrCmd) -> Result<Exit> {
-    match cmd {
-        MrCmd::List(opts) => super::list::run_resource(ctx, crate::list::Res::Mrs, *opts),
-        MrCmd::View { iid } => view(ctx, iid),
-        MrCmd::New {
+pub fn run(cx: &CommandContext, command: MrCommand) -> Result<Exit> {
+    match command {
+        MrCommand::List(opts) => super::list::run_resource(cx, crate::list::Resource::Mrs, *opts),
+        MrCommand::View { iid } => view(cx, iid),
+        MrCommand::New {
             title,
             source,
             target,
         } => scaffold::run(
-            ctx,
+            cx,
             Kind::Mr,
             NewArgs {
                 title,
@@ -146,44 +146,44 @@ pub fn run(ctx: &Ctx, cmd: MrCmd) -> Result<Exit> {
                 target,
             },
         ),
-        MrCmd::Create {
+        MrCommand::Create {
             title,
             target,
             draft,
             push,
             yes,
-        } => create(ctx, title, target, draft, push, yes),
-        MrCmd::Checkout { iid } => checkout(ctx, iid),
-        MrCmd::Approve { iid, sha, yes } => {
-            let r = Remote::open(ctx)?;
+        } => create(cx, title, target, draft, push, yes),
+        MrCommand::Checkout { iid } => checkout(cx, iid),
+        MrCommand::Approve { iid, sha, yes } => {
+            let r = Remote::open(cx)?;
             let sha = sha.or_else(|| head_sha(&r.local, iid));
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "mr approve",
                 &format!("!{iid}"),
                 &format!("Approve !{iid}"),
                 yes,
-                a::approve(r.local.pid, iid, sha.as_deref()),
+                a::approve(r.local.project_id, iid, sha.as_deref()),
                 After::Item(Kind::Mr, iid),
             )?;
-            done(ctx, format!("Approved !{iid}"), body)
+            done(cx, format!("Approved !{iid}"), body)
         }
-        MrCmd::Unapprove { iid, yes } => {
-            let r = Remote::open(ctx)?;
+        MrCommand::Unapprove { iid, yes } => {
+            let r = Remote::open(cx)?;
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "mr unapprove",
                 &format!("!{iid}"),
                 &format!("Remove your approval of !{iid}"),
                 yes,
-                a::unapprove(r.local.pid, iid),
+                a::unapprove(r.local.project_id, iid),
                 After::Item(Kind::Mr, iid),
             )?;
-            done(ctx, format!("Unapproved !{iid}"), body)
+            done(cx, format!("Unapproved !{iid}"), body)
         }
-        MrCmd::Merge {
+        MrCommand::Merge {
             iid,
             squash,
             remove_source_branch,
@@ -191,7 +191,7 @@ pub fn run(ctx: &Ctx, cmd: MrCmd) -> Result<Exit> {
             sha,
             yes,
         } => {
-            let r = Remote::open(ctx)?;
+            let r = Remote::open(cx)?;
             let mut params =
                 json!({"squash": squash, "should_remove_source_branch": remove_source_branch});
             if let Some(s) = sha.or_else(|| head_sha(&r.local, iid)) {
@@ -207,18 +207,18 @@ pub fn run(ctx: &Ctx, cmd: MrCmd) -> Result<Exit> {
             }
             .replace("{iid}", &iid.to_string());
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "mr merge",
                 &format!("!{iid}"),
                 &what,
                 yes,
-                w::merge(r.local.pid, iid, params),
+                w::merge(r.local.project_id, iid, params),
                 After::Item(Kind::Mr, iid),
             )?;
             let state = body.get("state").and_then(Value::as_str).unwrap_or("");
             done(
-                ctx,
+                cx,
                 format!(
                     "!{iid}: {}",
                     if state.is_empty() {
@@ -230,117 +230,117 @@ pub fn run(ctx: &Ctx, cmd: MrCmd) -> Result<Exit> {
                 body,
             )
         }
-        MrCmd::Rebase { iid, yes } => {
-            let r = Remote::open(ctx)?;
+        MrCommand::Rebase { iid, yes } => {
+            let r = Remote::open(cx)?;
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "mr rebase",
                 &format!("!{iid}"),
                 &format!("Rebase !{iid}"),
                 yes,
-                a::rebase(r.local.pid, iid),
+                a::rebase(r.local.project_id, iid),
                 After::Item(Kind::Mr, iid),
             )?;
-            done(ctx, format!("Rebase of !{iid} started"), body)
+            done(cx, format!("Rebase of !{iid} started"), body)
         }
-        MrCmd::Comment { iid, message, yes } => {
-            let r = Remote::open(ctx)?;
+        MrCommand::Comment { iid, message, yes } => {
+            let r = Remote::open(cx)?;
             let body = act(
-                ctx,
+                cx,
                 &r,
                 "mr comment",
                 &format!("!{iid}"),
                 &format!("Comment on !{iid}"),
                 yes,
-                w::create_note(r.local.pid, Noteable::MergeRequest, iid, &message),
+                w::create_note(r.local.project_id, Noteable::MergeRequest, iid, &message),
                 After::Item(Kind::Mr, iid),
             )?;
-            done(ctx, format!("Commented on !{iid}"), body)
+            done(cx, format!("Commented on !{iid}"), body)
         }
-        MrCmd::Close { iid, yes } => state_event(ctx, iid, "close", yes),
-        MrCmd::Reopen { iid, yes } => state_event(ctx, iid, "reopen", yes),
+        MrCommand::Close { iid, yes } => state_event(cx, iid, "close", yes),
+        MrCommand::Reopen { iid, yes } => state_event(cx, iid, "reopen", yes),
     }
 }
 
-fn state_event(ctx: &Ctx, iid: i64, ev: &str, yes: bool) -> Result<Exit> {
-    let r = Remote::open(ctx)?;
-    let verb = if ev == "close" { "Close" } else { "Reopen" };
+fn state_event(cx: &CommandContext, iid: i64, event: &str, yes: bool) -> Result<Exit> {
+    let r = Remote::open(cx)?;
+    let verb = if event == "close" { "Close" } else { "Reopen" };
     let body = act(
-        ctx,
+        cx,
         &r,
-        &format!("mr {ev}"),
+        &format!("mr {event}"),
         &format!("!{iid}"),
         &format!("{verb} !{iid}"),
         yes,
         w::update_item(
-            r.local.pid,
+            r.local.project_id,
             Noteable::MergeRequest,
             iid,
-            json!({"state_event": ev}),
+            json!({"state_event": event}),
         ),
         After::Item(Kind::Mr, iid),
     )?;
     done(
-        ctx,
+        cx,
         format!(
             "{}: {}",
             format_args!("!{iid}"),
-            body.get("state").and_then(Value::as_str).unwrap_or(ev)
+            body.get("state").and_then(Value::as_str).unwrap_or(event)
         ),
         body,
     )
 }
 
-fn view(ctx: &Ctx, iid: i64) -> Result<Exit> {
-    let l = Local::open(ctx)?;
+fn view(cx: &CommandContext, iid: i64) -> Result<Exit> {
+    let l = Local::open(cx)?;
     let d = build::mr_document(&l.store, iid, l.build_options())?.ok_or_else(|| {
         ExitError::new(
             Exit::Error,
             format!("!{iid} is not in the local database (run `gled pull`)"),
         )
     })?;
-    let path = l.store.doc_get("mr", &iid.to_string())?.map(|r| r.path);
-    if ctx.out.json {
-        ctx.out.json(&json!({"document": d, "path": path}))?;
+    let path = l.store.document("mr", &iid.to_string())?.map(|r| r.path);
+    if cx.out.json {
+        cx.out.json(&json!({"document": d, "path": path}))?;
         return Ok(Exit::Ok);
     }
-    ctx.out.text(&render_view(&d, path.as_deref(), "!"))?;
+    cx.out.text(&render_view(&d, path.as_deref(), "!"))?;
     Ok(Exit::Ok)
 }
 
 /// Human summary of an MR/issue document (shared with `gled issue view`).
-pub fn render_view(d: &doc::Document, path: Option<&str>, sigil: &str) -> String {
-    let m = d.meta.clone().unwrap_or_default();
+pub fn render_view(document: &doc::Document, path: Option<&str>, sigil: &str) -> String {
+    let m = document.meta.clone().unwrap_or_default();
     let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let mut out = vec![format!(
         "{sigil}{} {}{}  [{}]",
-        d.iid.unwrap_or_default(),
-        if d.draft { "Draft: " } else { "" },
-        d.title,
-        d.state
+        document.iid.unwrap_or_default(),
+        if document.draft { "Draft: " } else { "" },
+        document.title,
+        document.state
     )];
     let mut line = format!("author: {}", s("author"));
-    if d.kind() == Kind::Mr {
+    if document.kind() == Kind::Mr {
         line.push_str(&format!(
             " · {} → {}",
             s("source_branch"),
-            d.target_branch.clone().unwrap_or_default()
+            document.target_branch.clone().unwrap_or_default()
         ));
     }
-    if let Some(ms) = &d.milestone {
+    if let Some(ms) = &document.milestone {
         line.push_str(&format!(" · milestone {ms}"));
     }
     out.push(line);
     let mut people = Vec::new();
-    if !d.labels.is_empty() {
-        people.push(format!("labels: {}", d.labels.join(", ")));
+    if !document.labels.is_empty() {
+        people.push(format!("labels: {}", document.labels.join(", ")));
     }
-    if !d.assignees.is_empty() {
-        people.push(format!("assignees: {}", d.assignees.join(", ")));
+    if !document.assignees.is_empty() {
+        people.push(format!("assignees: {}", document.assignees.join(", ")));
     }
-    if !d.reviewers.is_empty() {
-        people.push(format!("reviewers: {}", d.reviewers.join(", ")));
+    if !document.reviewers.is_empty() {
+        people.push(format!("reviewers: {}", document.reviewers.join(", ")));
     }
     if !people.is_empty() {
         out.push(people.join(" · "));
@@ -377,34 +377,34 @@ pub fn render_view(d: &doc::Document, path: Option<&str>, sigil: &str) -> String
         ));
     }
     out.push(s("web_url"));
-    if !d.description.is_empty() {
+    if !document.description.is_empty() {
         out.push(String::new());
-        out.push(d.description.clone());
+        out.push(document.description.clone());
     }
-    let unresolved = d
+    let unresolved = document
         .threads
         .iter()
         .filter(|t| t.resolvable && !t.resolved)
         .count();
-    let notes: usize = d.threads.iter().map(|t| t.notes.len()).sum();
+    let notes: usize = document.threads.iter().map(|t| t.notes.len()).sum();
     out.push(String::new());
     out.push(format!(
         "{} thread(s) ({unresolved} unresolved), {notes} comment(s){}",
-        d.threads.len(),
+        document.threads.len(),
         path.map(|p| format!(" · file: {p}")).unwrap_or_default()
     ));
     out.join("\n")
 }
 
 fn create(
-    ctx: &Ctx,
+    cx: &CommandContext,
     title: Option<String>,
     target: Option<String>,
     draft: bool,
     push: bool,
     yes: bool,
 ) -> Result<Exit> {
-    let r = Remote::open(ctx)?;
+    let r = Remote::open(cx)?;
     let repo = r.local.repo().ok_or_else(|| {
         ExitError::usage(
             "set the path of your local checkout first: `gled config set repo.path /path/to/repo`",
@@ -435,7 +435,7 @@ fn create(
     } else {
         title
     };
-    match ctx.block_on(r.client.send(&a::branch(r.local.pid, &branch))) {
+    match cx.block_on(r.client.send(&a::branch(r.local.project_id, &branch))) {
         Ok(_) => {}
         Err(e) if e.is_not_found() => {
             if !push {
@@ -444,7 +444,7 @@ fn create(
                 ))
                 .into());
             }
-            confirm(ctx, &format!("Push {branch} to origin"), yes)?;
+            confirm(cx, &format!("Push {branch} to origin"), yes)?;
             repo.push_upstream(&branch)?;
         }
         Err(e) => return Err(e.into()),
@@ -456,13 +456,13 @@ fn create(
         "remove_source_branch": true,
     });
     let created = act(
-        ctx,
+        cx,
         &r,
         "mr create",
         &branch,
         &format!("Create merge request {branch} → {target}: {title:?}"),
         yes,
-        w::create_item(r.local.pid, Noteable::MergeRequest, body),
+        w::create_item(r.local.project_id, Noteable::MergeRequest, body),
         After::Nothing,
     )?;
     let iid = created
@@ -470,10 +470,10 @@ fn create(
         .and_then(Value::as_i64)
         .unwrap_or_default();
     if iid > 0 {
-        ctx.block_on(crate::actions::refresh_item(
+        cx.block_on(crate::actions::refresh_item(
             &r.client,
             &r.local.store,
-            r.local.pid,
+            r.local.project_id,
             Kind::Mr,
             iid,
         ))
@@ -485,11 +485,11 @@ fn create(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    done(ctx, format!("Created !{iid} {url}"), created)
+    done(cx, format!("Created !{iid} {url}"), created)
 }
 
-fn checkout(ctx: &Ctx, iid: i64) -> Result<Exit> {
-    let l = Local::open(ctx)?;
+fn checkout(cx: &CommandContext, iid: i64) -> Result<Exit> {
+    let l = Local::open(cx)?;
     let repo = l.repo().ok_or_else(|| {
         ExitError::usage(
             "set the path of your local checkout first: `gled config set repo.path /path/to/repo`",
@@ -497,7 +497,7 @@ fn checkout(ctx: &Ctx, iid: i64) -> Result<Exit> {
     })?;
     let raw: Option<String> = l
         .store
-        .conn()
+        .connection()
         .query_row(
             "SELECT raw FROM merge_requests WHERE iid = ?1",
             [iid],
@@ -522,5 +522,5 @@ fn checkout(ctx: &Ctx, iid: i64) -> Result<Exit> {
     } else {
         repo.checkout_mr_ref(iid)?
     };
-    done(ctx, msg.clone(), json!({"iid": iid, "result": msg}))
+    done(cx, msg.clone(), json!({"iid": iid, "result": msg}))
 }

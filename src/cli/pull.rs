@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::Args;
 use indicatif::ProgressBar;
 
-use super::{Ctx, progress};
+use super::{CommandContext, progress};
 use crate::api::endpoints::meta;
 use crate::api::version;
 use crate::auth;
@@ -41,13 +41,13 @@ pub struct Pulled {
     pub text: String,
 }
 
-pub fn run(ctx: &Ctx, args: PullArgs) -> Result<Exit> {
-    let chain = ctx.require_chain()?;
-    let pulled = pull_dir(ctx, &chain.current.root, &args)?;
-    if ctx.out.json {
-        ctx.out.json(&pulled.json)?;
+pub fn run(cx: &CommandContext, args: PullArgs) -> Result<Exit> {
+    let chain = cx.require_chain()?;
+    let pulled = pull_dir(cx, &chain.current.root, &args)?;
+    if cx.out.json {
+        cx.out.json(&pulled.json)?;
     } else {
-        ctx.out.text(&pulled.text)?;
+        cx.out.text(&pulled.text)?;
     }
     Ok(pulled.exit)
 }
@@ -96,7 +96,7 @@ struct PullView {
 #[derive(Debug, PartialEq)]
 struct Frame {
     bar: Option<(u64, u64, &'static str)>,
-    msg: String,
+    text: String,
 }
 
 impl PullView {
@@ -171,30 +171,30 @@ impl PullView {
             };
             return Frame {
                 bar: Some((self.projects_done as u64, total as u64, "projects")),
-                msg,
+                text: msg,
             };
         }
         if let Some(phase) = &self.phase {
             return Frame {
                 bar: None,
-                msg: phase.clone(),
+                text: phase.clone(),
             };
         }
         match self.projects.first() {
             Some((label, p)) if p.started > 0 => Frame {
                 bar: Some((p.done as u64, p.started as u64, "groups")),
-                msg: format!("{label}: {}", p.summary()),
+                text: format!("{label}: {}", p.summary()),
             },
             _ => Frame {
                 bar: None,
-                msg: "connecting".into(),
+                text: "connecting".into(),
             },
         }
     }
 }
 
-fn view_progress(ctx: &Ctx) -> (Progress, Option<ProgressBar>) {
-    let Some(pb) = progress::spinner(ctx, SPIN, "connecting") else {
+fn view_progress(cx: &CommandContext) -> (Progress, Option<ProgressBar>) {
+    let Some(pb) = progress::spinner(cx, SPIN, "connecting") else {
         return (sync::no_progress(), None);
     };
     let view = Mutex::new((PullView::default(), false));
@@ -206,7 +206,7 @@ fn view_progress(ctx: &Ctx) -> (Progress, Option<ProgressBar>) {
         v.apply(label, step);
         let f = v.frame();
         // Setting the text first avoids a frame with a stale label (ADR-0021).
-        bar.set_message(f.msg);
+        bar.set_message(f.text);
         match f.bar {
             Some((pos, len, unit)) => {
                 bar.set_prefix(unit);
@@ -228,7 +228,7 @@ fn view_progress(ctx: &Ctx) -> (Progress, Option<ProgressBar>) {
 }
 
 /// Pull the workspace rooted at `dir` (project, group or instance).
-pub fn pull_dir(ctx: &Ctx, dir: &Path, args: &PullArgs) -> Result<Pulled> {
+pub fn pull_dir(cx: &CommandContext, dir: &Path, args: &PullArgs) -> Result<Pulled> {
     let chain = workspace::discover(dir)?
         .ok_or_else(|| ExitError::usage(format!("{} is not a gled workspace", dir.display())))?;
     let ws = chain.current.clone();
@@ -252,9 +252,9 @@ pub fn pull_dir(ctx: &Ctx, dir: &Path, args: &PullArgs) -> Result<Pulled> {
         .jobs
         .unwrap_or_else(|| cfg.int("pull.jobs").clamp(1, 32) as usize);
     let client = session::client(&cfg, &target, cred.token)?;
-    let (progress, pb) = view_progress(ctx);
+    let (progress, pb) = view_progress(cx);
 
-    let result = ctx.block_on(async {
+    let result = cx.block_on(async {
         let md = meta::metadata(&client).await?;
         let v = version::check_supported(&md.version, version::allow_unsupported_from_env())?;
         let opts = Options::from_config(&cfg, v, args.full, only.clone());
@@ -272,7 +272,7 @@ pub fn pull_dir(ctx: &Ctx, dir: &Path, args: &PullArgs) -> Result<Pulled> {
                         .and_then(|c| Config::load(Some(&c)).ok());
                     match cfg {
                         Some(c) => Options::from_config(&c, v, full, only.clone()),
-                        None => opts_default(v, full, only.clone()),
+                        None => default_options(v, full, only.clone()),
                     }
                 });
                 Either::Root(pull_root(&client, &ws, &opts, opts_for, jobs, progress).await?)
@@ -301,58 +301,58 @@ enum Either {
     Root(RootReport),
 }
 
-fn opts_default(
-    v: version::GitlabVersion,
+fn default_options(
+    version: version::GitlabVersion,
     full: bool,
     only: Option<std::collections::BTreeSet<String>>,
 ) -> Options {
-    Options::from_config(&Config::from_layers(&[]), v, full, only)
+    Options::from_config(&Config::from_layers(&[]), version, full, only)
 }
 
-fn group_line(g: &GroupReport) -> String {
-    let what = match (&g.error, &g.skipped, &g.detail) {
+fn group_line(group: &GroupReport) -> String {
+    let what = match (&group.error, &group.skipped, &group.detail) {
         (Some(e), _, _) => format!("FAILED: {e}"),
         (None, Some(s), _) => format!("skipped: {s}"),
         (None, None, Some(d)) => d.clone(),
         _ => String::new(),
     };
-    let items = if g.error.is_some() || g.skipped.is_some() {
+    let items = if group.error.is_some() || group.skipped.is_some() {
         "-".to_string()
     } else {
-        g.items.to_string()
+        group.items.to_string()
     };
-    format!("  {:<13} {:>6}  {}", g.group, items, what)
+    format!("  {:<13} {:>6}  {}", group.group, items, what)
         .trim_end()
         .to_string()
 }
 
-fn project_text(r: &ProjectReport) -> String {
-    let mut lines = vec![match &r.error {
-        Some(e) => format!("{}: FAILED: {e}", r.dir.display()),
+fn project_text(report: &ProjectReport) -> String {
+    let mut lines = vec![match &report.error {
+        Some(e) => format!("{}: FAILED: {e}", report.dir.display()),
         None => format!(
             "Pulled {} in {:.1}s ({} requests)",
-            r.project, r.seconds, r.requests
+            report.project, report.seconds, report.requests
         ),
     }];
-    lines.extend(r.groups.iter().map(group_line));
+    lines.extend(report.groups.iter().map(group_line));
     lines.join("\n")
 }
 
-fn root_text(r: &RootReport) -> String {
+fn root_text(report: &RootReport) -> String {
     let mut lines = vec![format!(
         "Pulled {} workspace {} ({} projects)",
-        r.kind,
-        r.root.display(),
-        r.projects.len()
+        report.kind,
+        report.root.display(),
+        report.projects.len()
     )];
-    lines.extend(r.groups.iter().map(group_line));
-    for p in &r.new_projects {
+    lines.extend(report.groups.iter().map(group_line));
+    for p in &report.new_projects {
         lines.push(format!("  new project initialized: {p}"));
     }
-    for p in &r.gone_projects {
+    for p in &report.gone_projects {
         lines.push(format!("  no longer listed (left untouched): {p}"));
     }
-    for p in &r.projects {
+    for p in &report.projects {
         if p.failed() {
             lines.push(format!("  FAILED  {}", p.project));
             if let Some(e) = &p.error {
@@ -375,16 +375,16 @@ fn root_text(r: &RootReport) -> String {
 mod view_tests {
     use super::*;
 
-    fn feed(v: &mut PullView, events: &[(&str, Step<'_>)]) {
+    fn feed(view: &mut PullView, events: &[(&str, Step<'_>)]) {
         for (l, s) in events {
-            v.apply(l, *s);
+            view.apply(l, *s);
         }
     }
 
     #[test]
     fn project_pull_counts_groups_and_shows_running_ones() {
         let mut v = PullView::default();
-        assert_eq!(v.frame().msg, "connecting");
+        assert_eq!(v.frame().text, "connecting");
         assert_eq!(v.frame().bar, None);
         feed(
             &mut v,
@@ -412,7 +412,7 @@ mod view_tests {
         );
         let f = v.frame();
         assert_eq!(f.bar, Some((1, 3, "groups")));
-        assert_eq!(f.msg, "g/web: mrs listing 200 · ci 3/40");
+        assert_eq!(f.text, "g/web: mrs listing 200 · ci 3/40");
         feed(
             &mut v,
             &[
@@ -431,7 +431,7 @@ mod view_tests {
         );
         let f = v.frame();
         assert_eq!(f.bar, Some((3, 4, "groups")), "files joins the count");
-        assert_eq!(f.msg, "g/web: files");
+        assert_eq!(f.text, "g/web: files");
     }
 
     #[test]
@@ -442,7 +442,7 @@ mod view_tests {
             v.frame(),
             Frame {
                 bar: None,
-                msg: "pulling group data".into()
+                text: "pulling group data".into()
             }
         );
         feed(
@@ -450,7 +450,7 @@ mod view_tests {
             &[("/ws", Step::Phase("projects")), ("/ws", Step::Projects(3))],
         );
         assert_eq!(
-            v.frame().msg,
+            v.frame().text,
             "starting",
             "no blank frame before projects start"
         );
@@ -473,6 +473,6 @@ mod view_tests {
         );
         let f = v.frame();
         assert_eq!(f.bar, Some((1, 3, "projects")));
-        assert_eq!(f.msg, "g/a: mrs 1/2");
+        assert_eq!(f.text, "g/a: mrs 1/2");
     }
 }
